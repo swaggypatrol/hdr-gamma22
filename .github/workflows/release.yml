@@ -49,7 +49,7 @@ jobs:
       - name: Build broker
         run: |
           .\broker\build.ps1 -NoRestart
-          & 'C:\Program Files\LLVM\bin\llvm-readobj.exe' --coff-imports broker\dwmgamma-auto.exe | Select-String 'Name: .*\.dll' | Sort-Object -Unique
+          & 'C:\Program Files\LLVM\bin\llvm-readobj.exe' --coff-imports "$env:GITHUB_WORKSPACE\broker\dwmgamma-auto.exe" | Select-String 'Name: .*\.dll' | Sort-Object -Unique
 
       - name: Broker unit tests
         run: .\broker\test\unit.ps1
