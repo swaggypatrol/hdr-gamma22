@@ -108,5 +108,14 @@ jobs:
           $sha = Get-Content "dist\hdr-gamma22-v$v.zip.sha256"
           $body = (Get-Content installer\release-notes.md -Raw -Encoding UTF8).Replace('{VERSION}', $v).Replace('{SHA256}', $sha)
           [IO.File]::WriteAllText($notes, $body, (New-Object Text.UTF8Encoding $false))
-          gh release create "v$v" "dist\hdr-gamma22-v$v.zip" "dist\hdr-gamma22-v$v.zip.sha256" --target $env:GITHUB_SHA --title "HDR Gamma 2.2 v$v" --notes-file $notes
-          if ($LASTEXITCODE) { throw 'release failed' }
+          $assets = "dist\hdr-gamma22-v$v.zip", "dist\hdr-gamma22-v$v.zip.sha256"
+          # the releases API answers 500 now and then: retry, and finish a release a failed try left behind
+          foreach ($try in 1..4) {
+            $existing = @(gh release list --limit 200 --json tagName --jq '.[].tagName')
+            if ($existing -contains "v$v") { gh release upload "v$v" @assets --clobber }
+            else { gh release create "v$v" @assets --target $env:GITHUB_SHA --title "HDR Gamma 2.2 v$v" --notes-file $notes }
+            if (!$LASTEXITCODE) { break }
+            if ($try -eq 4) { throw 'release failed' }
+            Start-Sleep -Seconds (15 * $try)
+          }
+          gh release view "v$v"
