@@ -65,7 +65,7 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME.TrimStart('v'); $publish = 'true' }
           elseif ($env:GITHUB_REF_NAME -eq 'main') {
             $v = (Get-Content VERSION -Raw).Trim()
-            $released = @(gh release list --limit 200 --json tagName --jq '.[].tagName')
+            $released = @(gh release list --limit 200 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName')
             if ($LASTEXITCODE) { throw 'cannot list releases' }
             if ($released -notcontains "v$v") { $publish = 'true' }
           } else { $v = '0.0.0-ci.' + $env:GITHUB_SHA.Substring(0, 7) }
@@ -114,6 +114,8 @@ jobs:
             $existing = @(gh release list --limit 200 --json tagName --jq '.[].tagName')
             if ($existing -contains "v$v") { gh release upload "v$v" @assets --clobber }
             else { gh release create "v$v" @assets --target $env:GITHUB_SHA --title "HDR Gamma 2.2 v$v" --notes-file $notes }
+            # a create that failed half way leaves a draft behind; this also publishes that one
+            if (!$LASTEXITCODE) { gh release edit "v$v" --draft=false --title "HDR Gamma 2.2 v$v" --notes-file $notes }
             if (!$LASTEXITCODE) { break }
             if ($try -eq 4) { throw 'release failed' }
             Start-Sleep -Seconds (15 * $try)
