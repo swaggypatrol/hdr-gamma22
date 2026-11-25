@@ -106,8 +106,8 @@ Windows 11 开了 HDR 之后，桌面、网页和大部分普通软件的暗部�
 .\uninstall.ps1                      # 还原应用和桌面，移除两个任务
 ```
 
-发布包由 GitHub Actions 打出来（`.github/workflows/release.yml`）：推一个 `v*` 标签就会编译、跑测试、
-打包并发布。细节见[维护手册](docs/维护手册.md)。
+发布包由 GitHub Actions 打出来（`.github/workflows/release.yml`）：改 `VERSION` 文件推到 main（或推一个 `v*` 标签），
+就会编译、跑测试、打包并发布。细节见[维护手册](docs/维护手册.md)。
 
 ## 结构
 

@@ -110,8 +110,8 @@ Requires LLVM clang (`C:\Program Files\LLVM\bin\clang.exe`) and Python 3.12 with
 .\uninstall.ps1                      # restores the apps and the desktop, removes both tasks
 ```
 
-Release packages are built by GitHub Actions (`.github/workflows/release.yml`): pushing a `v*` tag
-builds, tests, packages and publishes.
+Release packages are built by GitHub Actions (`.github/workflows/release.yml`): bumping `VERSION` on main
+(or pushing a `v*` tag) builds, tests, packages and publishes.
 
 ## Layout
 

@@ -1,5 +1,5 @@
-# Builds the broker, runs the unit tests, assembles the double-click package and, for a v* tag,
-# publishes it as a GitHub release. Runs on Windows PowerShell 5.1, the shell users have.
+# Builds the broker, runs the unit tests, assembles the double-click package and publishes it as a
+# GitHub release for a v* tag, or on main when VERSION names a version that has no release yet. Runs on Windows PowerShell 5.1, the shell users have.
 name: build and release
 
 on:
@@ -56,11 +56,22 @@ jobs:
 
       - name: Version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A v* tag releases that version. On main, the VERSION file decides: a version that has no
+        # release yet is published, so bumping VERSION is all a release takes.
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME.TrimStart('v') }
-          else { $v = '0.0.0-ci.' + $env:GITHUB_SHA.Substring(0, 7) }
+          $publish = 'false'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME.TrimStart('v'); $publish = 'true' }
+          elseif ($env:GITHUB_REF_NAME -eq 'main') {
+            $v = (Get-Content VERSION -Raw).Trim()
+            $released = @(gh release list --limit 200 --json tagName --jq '.[].tagName')
+            if ($LASTEXITCODE) { throw 'cannot list releases' }
+            if ($released -notcontains "v$v") { $publish = 'true' }
+          } else { $v = '0.0.0-ci.' + $env:GITHUB_SHA.Substring(0, 7) }
           "version=$v" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "Version $v"
+          "publish=$publish" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "Version $v, publish $publish"
 
       - name: Package
         run: .\installer\build-package.ps1 -Version '${{ steps.version.outputs.version }}'
@@ -88,7 +99,7 @@ jobs:
             dist/*.sha256
 
       - name: Publish release
-        if: github.ref_type == 'tag'
+        if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -97,5 +108,5 @@ jobs:
           $sha = Get-Content "dist\hdr-gamma22-v$v.zip.sha256"
           $body = (Get-Content installer\release-notes.md -Raw -Encoding UTF8).Replace('{VERSION}', $v).Replace('{SHA256}', $sha)
           [IO.File]::WriteAllText($notes, $body, (New-Object Text.UTF8Encoding $false))
-          gh release create "v$v" "dist\hdr-gamma22-v$v.zip" "dist\hdr-gamma22-v$v.zip.sha256" --title "HDR Gamma 2.2 v$v" --notes-file $notes
+          gh release create "v$v" "dist\hdr-gamma22-v$v.zip" "dist\hdr-gamma22-v$v.zip.sha256" --target $env:GITHUB_SHA --title "HDR Gamma 2.2 v$v" --notes-file $notes
           if ($LASTEXITCODE) { throw 'release failed' }
