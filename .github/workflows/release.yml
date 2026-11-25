@@ -29,6 +29,11 @@ jobs:
           $clang = 'C:\Program Files\LLVM\bin\clang.exe'
           if (!(Test-Path $clang)) { choco install llvm -y --no-progress; if ($LASTEXITCODE) { throw 'LLVM install failed' } }
           & $clang --version
+          # link.exe embeds the manifest with the SDK's mt.exe, which is not on PATH here
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" | Sort-Object FullName | Select-Object -Last 1
+          if (!$mt) { throw 'mt.exe not found' }
+          Split-Path $mt.FullName | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          "mt.exe: $($mt.FullName)"
           python --version
 
       - name: Script syntax (every .ps1, Windows PowerShell 5.1 parser)
