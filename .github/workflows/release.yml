@@ -1,0 +1,96 @@
+# Builds the broker, runs the unit tests, assembles the double-click package and, for a v* tag,
+# publishes it as a GitHub release. Runs on Windows PowerShell 5.1, the shell users have.
+name: build and release
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Toolchain
+        run: |
+          $clang = 'C:\Program Files\LLVM\bin\clang.exe'
+          if (!(Test-Path $clang)) { choco install llvm -y --no-progress; if ($LASTEXITCODE) { throw 'LLVM install failed' } }
+          & $clang --version
+          python --version
+
+      - name: Script syntax (every .ps1, Windows PowerShell 5.1 parser)
+        run: |
+          $bad = 0
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors) | Out-Null
+            foreach ($e in $errors) { Write-Host "::error file=$($_.FullName),line=$($e.Extent.StartLineNumber)::$($e.Message)"; $bad++ }
+          }
+          if ($bad) { throw "$bad syntax error(s)" }
+
+      - name: Build broker
+        run: |
+          .\broker\build.ps1 -NoRestart
+          & 'C:\Program Files\LLVM\bin\llvm-readobj.exe' --coff-imports broker\dwmgamma-auto.exe | Select-String 'Name: .*\.dll' | Sort-Object -Unique
+
+      - name: Broker unit tests
+        run: .\broker\test\unit.ps1
+
+      - name: Version
+        id: version
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $v = $env:GITHUB_REF_NAME.TrimStart('v') }
+          else { $v = '0.0.0-ci.' + $env:GITHUB_SHA.Substring(0, 7) }
+          "version=$v" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "Version $v"
+
+      - name: Package
+        run: .\installer\build-package.ps1 -Version '${{ steps.version.outputs.version }}'
+
+      - name: Tray unit tests (bundled runtime)
+        run: |
+          $py = Resolve-Path "dist\hdr-gamma22-v${{ steps.version.outputs.version }}\app\runtime\python.exe"
+          & $py -m unittest discover -s tray\tests -v
+          if ($LASTEXITCODE) { throw 'tray tests failed' }
+
+      - name: Smoke checks on this runner (informational)
+        continue-on-error: true
+        run: |
+          $app = Resolve-Path "dist\hdr-gamma22-v${{ steps.version.outputs.version }}\app"
+          & "$app\runtime\python.exe" -c "import agent, resolve, targets, broker, icons; print(len(targets.load()), 'targets ok')"
+          $edge = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\msedge.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($edge) { & "$app\runtime\python.exe" "$app\tray\resolve.py" $edge.FullName }
+          & "$app\broker\dwmgamma.exe" check
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hdr-gamma22-v${{ steps.version.outputs.version }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          $notes = Join-Path $env:RUNNER_TEMP notes.md
+          $sha = Get-Content "dist\hdr-gamma22-v$v.zip.sha256"
+          $body = (Get-Content installer\release-notes.md -Raw -Encoding UTF8).Replace('{VERSION}', $v).Replace('{SHA256}', $sha)
+          [IO.File]::WriteAllText($notes, $body, (New-Object Text.UTF8Encoding $false))
+          gh release create "v$v" "dist\hdr-gamma22-v$v.zip" "dist\hdr-gamma22-v$v.zip.sha256" --title "HDR Gamma 2.2 v$v" --notes-file $notes
+          if ($LASTEXITCODE) { throw 'release failed' }

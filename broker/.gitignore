@@ -1,0 +1,26 @@
+# 编译产物
+*.exe
+*.pdb
+*.obj
+
+# 运行时状态（由监督程序写入）
+logs/
+state.json
+budget.json
+paused.flag
+*.tmp
+
+# 测试运行目录与生成的测试素材
+test/runtime/
+test/unit-runtime/
+test/nonadmin-runtime/
+*.dll
+
+__pycache__/
+
+# install.ps1 的副产物
+task/backup-*.xml
+task/shortcut-launch.lnk
+# outputs of the test scripts
+test/*-results.txt
+test/deployment-review-latest.txt

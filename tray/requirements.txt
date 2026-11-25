@@ -1,0 +1,7 @@
+# Python 3.12. The tray is started by pythonw from the scheduled task `hdr-gamma22-tray`
+# (elevated), so these must be installed for that interpreter:
+#   python -m pip install -r requirements.txt
+# Versions are the ones this was developed and run with (2026-11).
+capstone>=5.0,<6
+numpy>=2.0
+pillow>=10

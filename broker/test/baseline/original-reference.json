@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "captured_at": "2026-11-01T10:25:37.3391103-05:00",
+  "provenance": "Original executable queried before deletion; no original executable retained",
+  "source_directory": "%USERPROFILE%\\Tools\\dwmgamma",
+  "dwmcore_sha256": "025D6C62A5D6434F0747675DAC52D67F110848CA25453C0543A9ED242D794132",
+  "original_files": [
+    {
+      "name": "dwmgamma.c",
+      "sha256": "E487302BE0DDF3C3618D7A4DA46069CDF11E2B4B507E5F6E11B9E4F6AD0E0B4E"
+    },
+    {
+      "name": "dwmgamma.exe",
+      "sha256": "95CAB7D5F991CCFC73CA128E9BC160E40835E805907917221D63C144B8AA17E3"
+    },
+    {
+      "name": "DXBCChecksum.c",
+      "sha256": "49F3DC4D16D9BF48435B1B3FF70C3872DFDA263DFE68F6B856D3BF12E7215CB6"
+    },
+    {
+      "name": "DXBCChecksum.h",
+      "sha256": "96B3D5D27E09A2C8D5EEA860E9EAC595C29A2B68F0F2233BF53AFCB9A165FAD1"
+    },
+    {
+      "name": "LICENSE.dwm_eotf_rs",
+      "sha256": "1E10ED40C1FB7F6E23131537A2E022394D28A365AAF89866A3B87ADC9B4ECF47"
+    }
+  ],
+  "check_verbose": [
+    "  function @ rva 0x38df18 (1412 bytes) patched",
+    "  function @ rva 0x38e4a4 (1220 bytes) patched",
+    "  function @ rva 0x3e635c (1424 bytes) patched",
+    "  function @ rva 0x3e68f4 (1220 bytes) patched",
+    "  .rdata: 31 shader containers, 446 nested functions",
+    "plan: 4 functions, 38 write ranges, 264 bytes  (gamma 2.200, brightness x1.000)",
+    "  388544 16 54f69e736a8b39bf247f4e367a467d1f",
+    "  38df1c 16 dad8c86adc0ee6b92470fdc241a79b82",
+    "  38e190 12 000000000000000000000000",
+    "  38e1b8  3 000080",
+    "  38e1bc  3 000080",
+    "  38e1c0  3 000080",
+    "  38e1f4  3 cdcc0c",
+    "  38e1f8  3 cdcc0c",
+    "  38e1fc  3 cdcc0c",
+    "  38e264 12 000000000000000000000000",
+    "  38e4a8 16 2631a99437752ce34c660c1eed530176",
+    "  38e674 12 000000000000000000000000",
+    "  38e69c  3 000080",
+    "  38e6a0  3 000080",
+    "  38e6a4  3 000080",
+    "  38e6d8  3 cdcc0c",
+    "  38e6dc  3 cdcc0c",
+    "  38e6e0  3 cdcc0c",
+    "  38e748 12 000000000000000000000000",
+    "  3e08a4 16 624bb0d49f2820baeff4bcaeeb967b09",
+    "  3e6360 16 e325c9c4b6e6fd1d551a5a3a37cfcc23",
+    "  3e65e0 12 000000000000000000000000",
+    "  3e6608  3 000080",
+    "  3e660c  3 000080",
+    "  3e6610  3 000080",
+    "  3e6644  3 cdcc0c",
+    "  3e6648  3 cdcc0c",
+    "  3e664c  3 cdcc0c",
+    "  3e66b4 12 000000000000000000000000",
+    "  3e68f8 16 7a3cdf7b712f012b18110d394f10bf66",
+    "  3e6ac4 12 000000000000000000000000",
+    "  3e6aec  3 000080",
+    "  3e6af0  3 000080",
+    "  3e6af4  3 000080",
+    "  3e6b28  3 cdcc0c",
+    "  3e6b2c  3 cdcc0c",
+    "  3e6b30  3 cdcc0c",
+    "  3e6b98 12 000000000000000000000000"
+  ],
+  "check_any": [
+    "plan: 79 functions, 718 write ranges, 4625 bytes  (gamma 2.200, brightness x1.000)"
+  ]
+}
