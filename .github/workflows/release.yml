@@ -1,5 +1,6 @@
-# Builds the broker, runs the unit tests, assembles the double-click package and publishes it as a
-# GitHub release for a v* tag, or on main when VERSION names a version that has no release yet. Runs on Windows PowerShell 5.1, the shell users have.
+# Builds the broker and Fluent tray menu, runs the unit tests, assembles the double-click package
+# and publishes it as a GitHub release for a v* tag, or on main when VERSION names a version that
+# has no release yet. Runs on Windows PowerShell 5.1, the shell users have.
 name: build and release
 
 on:
@@ -24,6 +25,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Toolchain
         run: |
           $clang = 'C:\Program Files\LLVM\bin\clang.exe'
@@ -35,6 +40,7 @@ jobs:
           Split-Path $mt.FullName | Out-File $env:GITHUB_PATH -Append -Encoding utf8
           "mt.exe: $($mt.FullName)"
           python --version
+          dotnet --version
 
       - name: Script syntax (every .ps1, Windows PowerShell 5.1 parser)
         run: |
@@ -53,6 +59,14 @@ jobs:
 
       - name: Broker unit tests
         run: .\broker\test\unit.ps1
+
+      - name: Build tray menu (source checkout build check)
+        run: |
+          dotnet build .\tray\flyout\HdrFlyout.csproj -c Release --nologo --disable-build-servers
+          if ($LASTEXITCODE) { throw 'tray flyout build failed' }
+
+      - name: Tray install transaction tests
+        run: .\tray\tests\test_install.ps1
 
       - name: Version
         id: version
@@ -86,7 +100,8 @@ jobs:
         continue-on-error: true
         run: |
           $app = Resolve-Path "dist\hdr-gamma22-v${{ steps.version.outputs.version }}\app"
-          & "$app\runtime\python.exe" -c "import agent, resolve, targets, broker, icons; print(len(targets.load()), 'targets ok')"
+          & "$app\runtime\python.exe" -c "import agent, resolve, targets, broker, icons, flyout_anchor, flyout_client; print(len(targets.load()), 'targets ok')"
+          Get-Item "$app\tray\flyout\bin\installed\HdrFlyout.exe" | Select-Object Name, Length
           $edge = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\msedge.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($edge) { & "$app\runtime\python.exe" "$app\tray\resolve.py" $edge.FullName }
           & "$app\broker\dwmgamma.exe" check

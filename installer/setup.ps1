@@ -17,7 +17,7 @@ Write-Host ''
 
 # --- 1. checks ----------------------------------------------------------------------------
 Assert-SameUserAsDesktop
-foreach ($file in 'install.ps1', 'broker\dwmgamma-auto.exe', 'broker\dwmgamma.exe', 'runtime\pythonw.exe', 'tray\tray.py') {
+foreach ($file in 'install.ps1', 'broker\dwmgamma-auto.exe', 'broker\dwmgamma.exe', 'runtime\pythonw.exe', 'tray\tray.py', 'tray\flyout\bin\installed\HdrFlyout.exe') {
     if (!(Test-Path (Join-Path $source $file))) {
         Say "安装包不完整（缺少 $file）。请把整个压缩包解压出来再运行 Setup.cmd，不要在压缩包里直接双击。" `
             "The package is incomplete ($file is missing). Extract the whole zip first, then run Setup.cmd." Red
@@ -72,6 +72,16 @@ if ($upgrade) {
             . "$target\tray\task-functions.ps1"
             Stop-RunningTray (Get-TrayPython) | Out-Null
         }
+        $oldMenuExe = Join-Path $target 'tray\flyout\bin\installed\HdrFlyout.exe'
+        $menuDeadline = (Get-Date).AddSeconds(10)
+        while ((Get-CimInstance Win32_Process -Filter "Name='HdrFlyout.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.ExecutablePath -ieq $oldMenuExe }) -and (Get-Date) -lt $menuDeadline) {
+            Start-Sleep -Milliseconds 250
+        }
+        if (Get-CimInstance Win32_Process -Filter "Name='HdrFlyout.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.ExecutablePath -ieq $oldMenuExe }) {
+            throw 'the tray menu process did not exit within 10 s'
+        }
         if ($brokerWasEnabled) { Disable-ScheduledTask -TaskName $BrokerTask | Out-Null }
         $running = @(Get-Process dwmgamma-auto -ErrorAction SilentlyContinue)
         if ($running) {
@@ -99,9 +109,12 @@ New-Item -ItemType Directory -Force $target | Out-Null
 $keep = @('state.json', 'budget.json', 'paused.flag', 'settings.json', 'suspended.json', 'edge-gamma22.log', 'edge-gamma22.old.log')
 if (Test-Path "$target\broker\config.json") { $keep += 'config.json' }
 $oldTargets = if (Test-Path "$target\tray\targets.json") { Get-Content "$target\tray\targets.json" -Raw } else { $null }
-& robocopy.exe $source $target /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD logs cache runtime /XF @keep | Out-Null
+& robocopy.exe $source $target /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XD logs cache runtime flyout /XF @keep | Out-Null
 if ($LASTEXITCODE -ge 8) { Say "复制失败（robocopy $LASTEXITCODE）。" "Copy failed (robocopy $LASTEXITCODE)." Red; Stop-Here 1 }
 & robocopy.exe "$source\runtime" "$target\runtime" /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { Say "复制失败（robocopy $LASTEXITCODE）。" "Copy failed (robocopy $LASTEXITCODE)." Red; Stop-Here 1 }
+New-Item -ItemType Directory -Force "$target\tray\flyout\bin\installed" | Out-Null
+& robocopy.exe "$source\tray\flyout\bin\installed" "$target\tray\flyout\bin\installed" /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Say "复制失败（robocopy $LASTEXITCODE）。" "Copy failed (robocopy $LASTEXITCODE)." Red; Stop-Here 1 }
 if ($oldTargets -and $oldTargets -ne (Get-Content "$target\tray\targets.json" -Raw)) {
     Set-Content "$target\tray\targets.json.old" $oldTargets -NoNewline -Encoding UTF8

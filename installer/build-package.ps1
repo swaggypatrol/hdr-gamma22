@@ -1,15 +1,17 @@
 # Assembles the release package from a checkout whose broker\*.exe have been built.
-# Used by .github/workflows/release.yml; runnable locally too (needs Python 3.12 on PATH and internet).
+# Used by .github/workflows/release.yml; runnable locally too (needs Python 3.12, .NET 10 SDK and internet).
 #
 #   dist\hdr-gamma22-v<version>\
 #     Setup.cmd  README.txt
 #     app\       everything that is copied to %ProgramFiles%\hdr-gamma22, including a private
-#                Python (runtime\) with the tray's packages, so users install nothing else.
+#                Python (runtime\) with the tray's packages and a self-contained Fluent tray menu
+#                (tray\flyout\bin\installed\), so users install nothing else.
 #   dist\hdr-gamma22-v<version>.zip
 param(
     [Parameter(Mandatory)][string]$Version,
     [string]$PythonVersion = '3.12.10',
-    [string]$Out = 'dist'
+    [string]$Out = 'dist',
+    [string]$FlyoutDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -37,8 +39,9 @@ foreach ($f in 'dwmgamma-auto.exe', 'dwmgamma.exe', 'config.json', 'install.ps1'
     Copy-Into "broker\$f" "broker\$f"
 }
 Copy-Into 'broker\src\LICENSE.dwm_eotf_rs' 'broker\LICENSE.dwm_eotf_rs'
-foreach ($f in 'agent.py', 'broker.py', 'icons.py', 'resolve.py', 'targets.py', 'tray.py', 'watch.pyw',
-               'targets.json', 'requirements.txt', 'task-functions.ps1', 'install.ps1', 'README.md',
+foreach ($f in 'agent.py', 'broker.py', 'flyout_anchor.py', 'flyout_client.py', 'icons.py',
+               'resolve.py', 'targets.py', 'tray.py', 'watch.pyw', 'targets.json',
+               'requirements.txt', 'task-functions.ps1', 'install.ps1', 'README.md',
                'assets', 'tools') {
     Copy-Into "tray\$f" "tray\$f"
 }
@@ -47,6 +50,29 @@ Copy-Into 'installer\Uninstall.cmd' 'Uninstall.cmd'
 Copy-Item (Join-Path $repo 'installer\Setup.cmd'), (Join-Path $repo 'installer\README.txt') $pkg
 [IO.File]::WriteAllText((Join-Path $app 'VERSION'), "$Version`r`n")
 Get-ChildItem $app -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+
+# --- self-contained WPF Fluent tray menu (no .NET runtime required on the target PC)
+$flyoutOut = Join-Path $app 'tray\flyout\bin\installed'
+New-Item -ItemType Directory -Force $flyoutOut | Out-Null
+if ($FlyoutDir) {
+    if (!(Test-Path (Join-Path $FlyoutDir 'HdrFlyout.exe'))) {
+        throw "Prebuilt HdrFlyout.exe missing in $FlyoutDir"
+    }
+    Copy-Item (Join-Path $FlyoutDir '*') $flyoutOut -Recurse -Force
+} else {
+    $dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue).Source
+    if (!$dotnet) { throw 'dotnet.exe not found (.NET 10 SDK is required to package HdrFlyout).' }
+    & $dotnet publish (Join-Path $repo 'tray\flyout\HdrFlyout.csproj') `
+        -c Release -r win-x64 --self-contained true `
+        -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+        -p:DebugType=None -p:DebugSymbols=false `
+        -p:RestoreSources=https://api.nuget.org/v3/index.json `
+        -o $flyoutOut --nologo --disable-build-servers
+    if ($LASTEXITCODE -or !(Test-Path (Join-Path $flyoutOut 'HdrFlyout.exe'))) {
+        throw 'dotnet publish failed for tray\flyout\HdrFlyout.csproj'
+    }
+}
+Get-ChildItem $flyoutOut -Filter *.pdb | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # --- private Python: the official embeddable build plus the tray's packages
 $cache = Join-Path $Out 'cache'

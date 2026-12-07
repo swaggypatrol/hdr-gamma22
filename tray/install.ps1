@@ -14,38 +14,32 @@ $python = Get-TrayPython
 $pythonw = Join-Path (Split-Path $python) 'pythonw.exe'
 if (!(Test-Path $pythonw)) { throw "pythonw.exe not found next to $python" }
 
-# --- ask a running tray to exit; it finishes any patch in progress first. Never kill it.
-$existingTask = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-$wasEnabled = $existingTask -and $existingTask.Settings.Enabled
-try {
-    if ($existingTask) { Disable-ScheduledTask -TaskName $task | Out-Null }
-    if (Stop-RunningTray $python) { 'Previous tray stopped.' }
-
-    # --- the Startup-folder shortcut used before the tray was elevated
-    Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'gammafix.lnk') -ErrorAction SilentlyContinue
-
-    # --- task
-    $action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$PSScriptRoot\watch.pyw`"" -WorkingDirectory $PSScriptRoot
-    $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
-    $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-    $settings.Priority = 4   # tasks default to 7 (below normal); the agent holds its target suspended while it works
-    Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon -Principal $principal `
-        -Settings $settings -Description 'HDR Gamma 2.2 tray (hdr-gamma22)' -Force | Out-Null
-} catch {
-    if ($wasEnabled) { Enable-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Out-Null }
-    throw
+$binDir = "$PSScriptRoot\flyout\bin"
+$menuDir = "$binDir\installed"
+$csproj = "$PSScriptRoot\flyout\HdrFlyout.csproj"
+if (Test-Path -LiteralPath $csproj -PathType Leaf) {
+    # Source checkout: build before asking the working tray to stop. The project restores from local SDK packs.
+    & dotnet build $csproj -c Release --nologo --disable-build-servers
+    if ($LASTEXITCODE) { throw 'Could not build the tray menu. Check the .NET 10 Windows SDK.' }
+    $buildDir = "$binDir\Release\net10.0-windows"
+} elseif (Test-Path -LiteralPath (Join-Path $menuDir 'HdrFlyout.exe') -PathType Leaf) {
+    # Release package: HdrFlyout.exe is prebuilt and self-contained.
+    $buildDir = ''
+} else {
+    throw "Missing tray menu executable ($menuDir\HdrFlyout.exe) and source project ($csproj)."
 }
-Start-ScheduledTask -TaskName $task
 
-# Wait for the tray's window, not just its process: the process also exists while a start-up
-# failure dialog is open, the window only once start-up has succeeded.
-$deadline = (Get-Date).AddSeconds(30)
-do {
-    Start-Sleep -Milliseconds 500
-    & $python -c "import ctypes, sys; sys.exit(not ctypes.windll.user32.FindWindowW('EdgeGamma22Tray', None))"
-} while ($LASTEXITCODE -and (Get-Date) -lt $deadline)
-$now = @(Get-TrayProcess | Where-Object { $_.CommandLine -like "*$PSScriptRoot\tray.py*" })
-if ($LASTEXITCODE -or !$now) { throw "The tray did not start; see $PSScriptRoot\edge-gamma22.log" }
+$action = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$PSScriptRoot\watch.pyw`"" -WorkingDirectory $PSScriptRoot
+$logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+$principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+$settings.Priority = 4   # tasks default to 7 (below normal); the agent holds its target suspended while it works
+
+$now = Install-TrayCutover $python $task $buildDir $menuDir {
+    Register-ScheduledTask -TaskName $task -Action $action -Trigger $logon -Principal $principal `
+        -Settings $settings -Description 'HDR Gamma 2.2 tray (hdr-gamma22)' -Force
+}
+# The obsolete Startup shortcut is removed only after a successful cutover.
+Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'gammafix.lnk') -ErrorAction SilentlyContinue
 "Tray running elevated (PID $($now.ProcessId -join ', ')), task '$task' registered."
