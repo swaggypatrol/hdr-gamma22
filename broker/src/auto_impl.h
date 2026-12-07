@@ -3,7 +3,7 @@
 #include <errno.h>
 #include <ctype.h>
 
-#define APP_VERSION_A "0.3.7"          // the one place the version is written
+#define APP_VERSION_A "0.3.8"          // the one place the version is written
 #define APP_VERSION L"" APP_VERSION_A
 #define WM_TRACK (WM_APP + 1)
 static wchar_t g_root[MAX_PATH], g_version[80] = L"unknown", g_sha[65] = L"unknown";
@@ -870,14 +870,21 @@ static void nl_finish_reapply(HKEY key,NightLight *off) {
  */
 static void nightlight_reapply(void) {
     HKEY key; BYTE cur[NL_MAX]; DWORD n=sizeof(cur),type=0; NightLight s;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,NL_KEY,0,KEY_QUERY_VALUE|KEY_SET_VALUE,&key)) return;
-    LSTATUS e=RegQueryValueExW(key,L"Data",NULL,&type,cur,&n);
-    if (e==ERROR_FILE_NOT_FOUND) e=0;
-    else if (e || type!=REG_BINARY || !nl_parse(cur,n,&s)) LOGW(L"night light: stored state not recognised; left alone\n");
-    else if (s.on) {
+    LSTATUS e=RegOpenKeyExW(HKEY_CURRENT_USER,NL_KEY,0,KEY_QUERY_VALUE|KEY_SET_VALUE,&key);
+    if (e) {
+        if (e==ERROR_FILE_NOT_FOUND || e==ERROR_PATH_NOT_FOUND) LOG(L"night light: state key is missing\n");
+        else LOGW(L"night light: cannot open state key (error %ld)\n",e);
+        return;
+    }
+    e=RegQueryValueExW(key,L"Data",NULL,&type,cur,&n);
+    if (e==ERROR_FILE_NOT_FOUND) LOG(L"night light: state value is missing\n");
+    else if (e) LOGW(L"night light: cannot read state value (error %ld)\n",e);
+    else if (type!=REG_BINARY || !nl_parse(cur,n,&s)) LOGW(L"night light: stored state not recognised; left alone\n");
+    else if (!s.on) LOG(L"night light: switch is off (source=%ls); left alone\n",s.manual?L"manual":L"schedule");
+    else {
         // Logged before the first write: if this process dies between the two, Night Light
         // stays off, and the line without its "re-applied" partner says why.
-        LOG(L"night light: switching off and on again after the DWM replacement\n");
+        LOG(L"night light: switching off and on again after the DWM replacement (source=%ls)\n",s.manual?L"manual":L"schedule");
         if ((e=nl_write(key,&s,0))!=0) LOGW(L"night light: not switched off (error %ld); left alone\n",e);
         else {
             Sleep(NL_GAP_MS);
@@ -887,7 +894,10 @@ static void nightlight_reapply(void) {
     RegCloseKey(key);
 }
 /** This session's DWM has just been replaced: re-apply Night Light once the new one has settled. */
-static void nightlight_schedule(void) { g_nl_due=GetTickCount64()+NL_SETTLE_MS; }
+static void nightlight_schedule(void) {
+    g_nl_due=GetTickCount64()+NL_SETTLE_MS;
+    LOG(L"night light: recovery check scheduled in %u ms\n",(unsigned)NL_SETTLE_MS);
+}
 
 static void update_session_remote(int remote) {
     if (g_nl_due && g_remote && !remote) nightlight_schedule(); // let the returning console settle

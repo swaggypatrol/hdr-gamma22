@@ -351,13 +351,16 @@ static int log_count(const char *needle) {
     for (DWORD i=0;data && i+m<=len;i++) if (!memcmp(data+i,needle,m)) n++;
     free(data); return n;
 }
+static void start_test_log(void) {
+    wchar_t path[MAX_PATH]; full_path(path,L"logs"); CreateDirectoryW(path,NULL);
+    full_path(path,L"logs\\dwmgamma-auto.log"); DeleteFileW(path);
+    g_file_log=1;
+}
 static void test_candidates_listed_once(void) {
     // An unsupported file: the real dwmcore against a whitelist that matches nothing.
     g_notified=~0u; g_plan=calloc(1,sizeof(*g_plan)); assert(g_plan);
-    wchar_t path[MAX_PATH]; full_path(path,L"logs"); CreateDirectoryW(path,NULL);
-    full_path(path,L"logs\\dwmgamma-auto.log"); DeleteFileW(path);
+    start_test_log();
     memset(g_external_list,0,sizeof(g_external_list)); g_external_count=1;
-    g_file_log=1;
     rebuild_plan();
     assert(!g_plan_ok && g_candidate_count>0 && log_count("[INFO] candidate ")==g_candidate_count);
     int listed=g_candidate_count;
@@ -402,6 +405,7 @@ static void test_night_light(void) {
 
     // The registry path against a scratch key: "on" is switched off and on, the rest is left alone.
     HKEY k; DWORD n,type; ULONGLONG before=wall_s();
+    start_test_log();
     assert(!RegCreateKeyExW(HKEY_CURRENT_USER,NL_KEY,0,NULL,0,KEY_ALL_ACCESS,NULL,&k,NULL));
     assert(!RegSetValueExW(k,L"Data",0,REG_BINARY,sched_on,sizeof(sched_on)));
     cfg.observe_only=0; g_remote=0; g_test_remote=1;
@@ -421,6 +425,7 @@ static void test_night_light(void) {
     due=g_nl_due; assert(due>=reconnect+NL_SETTLE_MS);
     nightlight_tick(due-1); assert(g_nl_due==due);
     nightlight_tick(due); assert(!g_nl_due);
+    assert(log_count("night light re-applied")==1);
     n=sizeof(out); assert(!RegQueryValueExW(k,L"Data",NULL,&type,out,&n) && type==REG_BINARY);
     assert(nl_parse(out,n,&x) && x.on && x.manual && x.unix_s>before);   // two writes, each newer than the last
     // An ordinary round trip with the same DWM cannot create another recovery.
@@ -431,12 +436,13 @@ static void test_night_light(void) {
     n=sizeof(out); assert(!RegQueryValueExW(k,L"Data",NULL,&type,out,&n));
     assert(n==applied_len && !memcmp(out,applied,n));
 
-    // The schedule turns Night Light off while away. Polling sees the return even without WTS.
+    // The user turns Night Light off while away. Polling sees the return even without WTS.
     g_test_remote=1; update_session_remote(1); nightlight_schedule();
     nightlight_tick(g_nl_due); assert(g_nl_due);
     assert(!RegSetValueExW(k,L"Data",0,REG_BINARY,hand_off,sizeof(hand_off)));
     g_test_remote=0; update_session_remote(0); assert(g_nl_due);
     nightlight_tick(g_nl_due); assert(!g_nl_due);
+    assert(log_count("switch is off (source=manual)")==1);
     n=sizeof(out); assert(!RegQueryValueExW(k,L"Data",NULL,&type,out,&n) && n==sizeof(hand_off) && !memcmp(out,hand_off,n));
 
     // The schedule can also replace our off value during the 500 ms gap.
@@ -450,14 +456,26 @@ static void test_night_light(void) {
     n=sizeof(out); assert(!RegQueryValueExW(k,L"Data",NULL,&type,out,&n));
     assert(n==newer_len && !memcmp(out,newer,n));
     g_test_remote=-1;
+    nightlight_reapply();
+    assert(log_count("switch is off (source=schedule)")==1);
+    n=sizeof(out); assert(!RegQueryValueExW(k,L"Data",NULL,&type,out,&n));
+    assert(n==newer_len && !memcmp(out,newer,n));
     assert(!RegSetValueExW(k,L"Data",0,REG_BINARY,bad,sizeof(hand_on)));
     nightlight_reapply();
+    assert(log_count("stored state not recognised")==1);
     n=sizeof(out); assert(!RegQueryValueExW(k,L"Data",NULL,&type,out,&n) && n==sizeof(hand_on) && !memcmp(out,bad,n));
+    assert(!RegDeleteValueW(k,L"Data"));
+    nightlight_reapply();
+    assert(log_count("state value is missing")==1);
+    assert(RegQueryValueExW(k,L"Data",NULL,NULL,NULL,&n)==ERROR_FILE_NOT_FOUND);
     RegCloseKey(k);
     assert(!RegDeleteTreeW(HKEY_CURRENT_USER,L"Software\\hdr-gamma22.unit"));
     nightlight_reapply();   // never set up: nothing happens and nothing is created
+    assert(log_count("state key is missing")==1);
     assert(RegOpenKeyExW(HKEY_CURRENT_USER,NL_KEY,0,KEY_QUERY_VALUE,&k)==ERROR_FILE_NOT_FOUND);
-    puts("PASS night light: native values, pending recovery across RDP, console return while on/off, newer state preserved");
+    assert(log_count("switching off and on again")==1);
+    g_file_log=0;
+    puts("PASS night light: recovery across RDP, newer state preserved, off/missing/unknown state diagnosed");
 }
 int main(void) {
     init_paths(); assert(SetCurrentDirectoryW(g_root));
