@@ -21,7 +21,7 @@
 | `resolve.py` | 定位器：只读地分析一个 Chromium 文件，得出补丁方案 |
 | `targets.py`、`targets.json` | 目标应用清单及其匹配规则 |
 | `broker.py` | broker 的管道客户端，以及对其状态的判读 |
-| `icons.py` | 按任务栏主题和 DPI 生成三种状态的图标到 `assets\` |
+| `icons.py` | 运行时按任务栏主题读取 `assets\` 里的预生成图标；开发期可直接运行它重绘 `.ico`（需安装 `pillow`） |
 | `tools\check_gpu.py` | 只读：把运行中进程的补丁位置读回来与方案比对 |
 | `tests\test_units.py` | 单元测试，不打开任何进程 |
 | `tests\test_install.ps1` | 安装及回滚事务测试，用模拟任务与临时文件 |

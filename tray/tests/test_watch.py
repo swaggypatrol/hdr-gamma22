@@ -1,4 +1,6 @@
 """Exercise the watcher's exit policy with harmless child processes."""
+import ctypes
+from ctypes import wintypes
 import importlib.util
 import tempfile
 import unittest
@@ -61,3 +63,20 @@ class TrayWatch(unittest.TestCase):
 
     def test_unwritable_log_does_not_prevent_retry(self):
         self.assertEqual(self.run_children([9, 0], log_blocked=True), (0, 2, 1, []))
+
+    def test_real_maintenance_event_matches_task_script(self):
+        event_name = "Local\\HdrGamma22TrayMaintenance"
+        script = (Path(__file__).resolve().parents[1] / "task-functions.ps1").read_text(encoding="utf-8")
+        self.assertIn(event_name, script)
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateEventW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+        k32.CreateEventW.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.assertFalse(watch.maintenance_active())
+        handle = k32.CreateEventW(None, True, False, event_name)
+        self.assertTrue(handle)
+        try:
+            self.assertTrue(watch.maintenance_active())
+        finally:
+            k32.CloseHandle(handle)
+        self.assertFalse(watch.maintenance_active())

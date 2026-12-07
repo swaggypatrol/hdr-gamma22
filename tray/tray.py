@@ -45,7 +45,7 @@ try:
     import broker
     from flyout_client import FlyoutHost, MenuCommand
     import icons
-except Exception as _e:  # capstone / numpy / Pillow missing, or targets.json malformed
+except Exception as _e:  # capstone / numpy missing, or targets.json malformed
     _startup_failure(_e)
     raise SystemExit(1)
 
@@ -187,9 +187,18 @@ class Tray:
         """Match the taskbar theme (white/black glyph) and the real small-icon size."""
         dpi = user32.GetDpiForSystem()
         size = user32.GetSystemMetricsForDpi(49, dpi)  # SM_CXSMICON at this DPI
-        old = self.icons
-        self.icons = {state: user32.LoadImageW(None, str(path), IMAGE_ICON, size, size, LR_LOADFROMFILE)
-                      for state, path in icons.build(HERE / "assets").items()}
+        new_icons = {}
+        try:
+            for state, path in icons.asset_paths(HERE / "assets").items():
+                handle = user32.LoadImageW(None, str(path), IMAGE_ICON, size, size, LR_LOADFROMFILE)
+                if not handle:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                new_icons[state] = handle
+        except Exception:
+            for h in new_icons.values():
+                user32.DestroyIcon(h)
+            raise
+        old, self.icons = self.icons, new_icons
         for h in old.values():
             user32.DestroyIcon(h)
 

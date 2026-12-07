@@ -10,8 +10,6 @@ natively from a 4x supersample.
 import winreg
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
-
 FONT = r"C:\Windows\Fonts\cambriab.ttf"
 GAMMA = "γ"
 SIZES = (16, 20, 24, 32, 40, 48, 64)
@@ -27,8 +25,23 @@ def taskbar_is_light() -> bool:
         return False
 
 
-def gamma_mask(box: int, height: float, cx: float, cy: float) -> Image.Image:
+def asset_paths(assets_dir: Path, light: bool | None = None) -> dict[str, Path]:
+    """Return the pre-generated .ico files for the current taskbar theme (no Pillow needed)."""
+    light = taskbar_is_light() if light is None else light
+    theme = "light" if light else "dark"
+    paths = {}
+    for state in ("on", "off", "error"):
+        path = assets_dir / f"gamma-{state}-{theme}.ico"
+        if not path.is_file():
+            raise FileNotFoundError(f"missing tray icon asset: {path}")
+        paths[state] = path
+    return paths
+
+
+def gamma_mask(box: int, height: float, cx: float, cy: float):
     """γ whose ink is `height` px tall, ink centre at (cx, cy)."""
+    from PIL import Image, ImageDraw, ImageFont
+
     mask = Image.new("L", (box, box), 0)
     d = ImageDraw.Draw(mask)
     probe = ImageFont.truetype(FONT, 100)
@@ -39,7 +52,9 @@ def gamma_mask(box: int, height: float, cx: float, cy: float) -> Image.Image:
     return mask
 
 
-def draw(state: str, size: int, light: bool) -> Image.Image:
+def draw(state: str, size: int, light: bool):
+    from PIL import Image, ImageChops, ImageDraw
+
     n = size * SS
     glyph_rgb = (0, 0, 0) if light else (255, 255, 255)
     grey = (112, 112, 112) if light else (158, 158, 158)
@@ -92,6 +107,8 @@ def build(out_dir: Path, light: bool | None = None) -> dict[str, Path]:
 
 
 if __name__ == "__main__":
+    from PIL import Image
+
     here = Path(__file__).resolve().parent
     for old in (here / "assets").glob("*.ico"):
         old.unlink()

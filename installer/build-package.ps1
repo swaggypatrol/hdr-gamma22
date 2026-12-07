@@ -96,7 +96,7 @@ $site = Join-Path $runtime 'Lib\site-packages'
     --target $site -r (Join-Path $repo 'tray\requirements.txt')
 if ($LASTEXITCODE) { throw 'pip install failed' }
 Get-ChildItem $site -Directory -Filter bin | Remove-Item -Recurse -Force
-& (Join-Path $runtime 'python.exe') -c "import capstone, numpy, PIL; print('runtime ok: capstone', capstone.__version__, 'numpy', numpy.__version__, 'pillow', PIL.__version__)"
+& (Join-Path $runtime 'python.exe') -c "import capstone, numpy; print('runtime ok: capstone', capstone.__version__, 'numpy', numpy.__version__)"
 if ($LASTEXITCODE) { throw 'the bundled runtime cannot import the tray packages' }
 
 # --- zip (Python's zipfile: forward slashes and UTF-8 names, which every unzip tool reads)

@@ -14,7 +14,7 @@ if (!(New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Secur
 $python = Get-TrayPython
 $pythonw = Join-Path (Split-Path $python) 'pythonw.exe'
 if (!(Test-Path $pythonw)) { throw "pythonw.exe not found next to $python" }
-& $python -c "import capstone, numpy, PIL"   # no 2>$null: under 'Stop', PowerShell 5.1 would end the script on python's first error line
+& $python -c "import capstone, numpy"   # no 2>$null: under 'Stop', PowerShell 5.1 would end the script on python's first error line
 if ($LASTEXITCODE) { throw "Missing Python packages. Run: `"$python`" -m pip install -r `"$root\tray\requirements.txt`"" }
 & $python -c "import sys; sys.path.insert(0, r'$root\tray'); import targets; targets.load()"
 if ($LASTEXITCODE) { throw 'tray\targets.json is not valid.' }

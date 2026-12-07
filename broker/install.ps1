@@ -14,8 +14,6 @@ if (!$AllowInitialRestart -and !($status -match 'PATCHED \(matches')) {
 }
 $old=Get-ScheduledTask -TaskName dwmgamma-auto -ErrorAction SilentlyContinue
 if ($old) {
-    $backup=Join-Path $PSScriptRoot ("task\backup-{0}.xml" -f (Get-Date -Format yyyyMMdd-HHmmss))
-    Export-ScheduledTask -TaskName dwmgamma-auto | Out-File $backup -Encoding utf8
     Disable-ScheduledTask -TaskName dwmgamma-auto | Out-Null
     $running=@(Get-Process dwmgamma-auto -ErrorAction SilentlyContinue)
     $q=Start-Process .\dwmgamma-auto.exe -ArgumentList quit -PassThru -Wait

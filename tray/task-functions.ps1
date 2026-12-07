@@ -1,6 +1,6 @@
 # Shared by the maintenance scripts (install.ps1, uninstall.ps1, tray\install.ps1, the installer).
 
-# A release package carries its own Python in ..\runtime (with capstone, numpy and pillow);
+# A release package carries its own Python in ..\runtime (with capstone and numpy);
 # a source checkout uses the python.exe on PATH, with tray\requirements.txt installed into it.
 function Get-TrayPython {
     $bundled = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime\python.exe'
@@ -17,26 +17,28 @@ function Get-TrayProcess {
 }
 
 function Stop-RunningTray([string]$Python) {
-    $guard = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::ManualReset, 'Local\EdgeGamma22StopGuard')
+    # Keep a watcher between attempts from launching another tray. A launch already in
+    # progress is covered by waiting for both processes, including the old single-process task.
+    $guard = [Threading.EventWaitHandle]::new($false, 'ManualReset', 'Local\HdrGamma22TrayMaintenance')
     try {
         $running = @(Get-TrayProcess)
-        if (!$running) { return $false }
-        # Tell the tray to exit gracefully so it finishes any active patch first.
-        # The supervisor (watch.pyw) sees exit code 0 and exits right after.
-        $res = & $Python -B -c "import ctypes; u=ctypes.windll.user32; h=u.FindWindowW('EdgeGamma22Tray', None); print(1 if (h and u.PostMessageW(h, 0x0010, 0, 0)) else 0)"
-        if ($LASTEXITCODE -ne 0) { throw 'Could not signal the running tray.' }
-        if ($res.Trim() -ne '1') {
-            throw 'The running tray window is not reachable from this desktop. Run this script in an administrator PowerShell on the signed-in desktop.'
-        }
-        $deadline = (Get-Date).AddSeconds(30)
-        do {
-            Start-Sleep -Milliseconds 300
+        $wasRunning = $running.Count -gt 0
+        $deadline = (Get-Date).AddSeconds(130)
+        $closing = @()
+        while ($running.Count) {
+            $trays = @($running | Where-Object { $_.CommandLine -like "*$PSScriptRoot\tray.py*" })
+            if ($trays | Where-Object { $closing -notcontains $_.ProcessId }) {
+                & $Python -B -c "import ctypes, sys; u=ctypes.windll.user32; u.FindWindowW.restype=ctypes.c_void_p; h=u.FindWindowW('EdgeGamma22Tray', None); sys.exit(0 if h and u.PostMessageW(ctypes.c_void_p(h), 0x0010, 0, 0) else 1)"
+                if ($LASTEXITCODE -ne 0) {
+                    throw 'Running tray window is not accessible from this desktop/session; use a desktop administrator PowerShell.'
+                }
+                $closing = @($trays.ProcessId)
+            }
+            if ((Get-Date) -ge $deadline) { throw 'The tray or its watcher did not exit; refusing to continue.' }
+            Start-Sleep -Milliseconds 250
             $running = @(Get-TrayProcess)
-        } while ($running -and (Get-Date) -lt $deadline)
-        if ($running) {
-            throw "Running tray did not exit within 30 s (PID $($running.ProcessId -join ', '))."
         }
-        return $true
+        return $wasRunning
     } finally {
         $guard.Dispose()
     }

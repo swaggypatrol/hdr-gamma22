@@ -33,6 +33,15 @@ if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
 if ($env:SESSIONNAME -like 'RDP-*') {
     Say '请在电脑本机上安装，不要通过远程桌面。' 'Install at the PC itself, not over Remote Desktop.' Red; Stop-Here 1
 }
+$dwmgamma = Join-Path $source 'broker\dwmgamma.exe'
+Unblock-File -LiteralPath $dwmgamma -ErrorAction SilentlyContinue
+$checkOut = @(& $dwmgamma check)
+if ($LASTEXITCODE -ne 0) {
+    $checkOut | Write-Host
+    Say '当前 Windows 版本的桌面窗口管理器（dwmcore.dll）暂不支持，安装已取消（电脑未做任何改动）。' `
+        'This Windows build''s dwmcore.dll is not supported yet. Setup cancelled; nothing was changed.' Red
+    Stop-Here 1
+}
 
 foreach ($name in $BrokerTask, $TrayTask) {
     $other = Get-TaskRoot $name

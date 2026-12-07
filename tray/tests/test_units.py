@@ -610,5 +610,21 @@ class BrokerView(unittest.TestCase):
         self.assertEqual(self.level(self.state(state="STOPPED", updated_at=old)), "error")
 
 
+class TrayIcons(unittest.TestCase):
+    def test_static_icon_assets_exist_without_pillow(self):
+        import importlib
+        from unittest.mock import patch
+
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        with patch.dict(sys.modules, {"PIL": None}):
+            sys.modules.pop("icons", None)
+            icons = importlib.import_module("icons")
+            for light in (False, True):
+                paths = icons.asset_paths(assets, light=light)
+                self.assertEqual(set(paths), {"on", "off", "error"})
+                for path in paths.values():
+                    self.assertTrue(path.is_file(), path)
+
+
 if __name__ == "__main__":
     unittest.main()
