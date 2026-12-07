@@ -29,9 +29,12 @@ HERE = Path(__file__).resolve().parent
 
 def _startup_failure(error: BaseException) -> None:
     """pythonw has no console: without this a missing package means a silent no-show."""
-    with (HERE / "edge-gamma22.log").open("a", encoding="utf-8") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} tray could not start - "
-                f"{type(error).__name__}: {error}\n{traceback.format_exc()}\n")
+    try:
+        with (HERE / "edge-gamma22.log").open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} tray could not start - "
+                    f"{type(error).__name__}: {error}\n{traceback.format_exc()}\n")
+    except OSError:
+        pass  # a locked log must not hide a startup error
     ctypes.windll.user32.MessageBoxW(
         None, f"Gamma 2.2 修正未能启动：\n{type(error).__name__}: {error}\n\n"
               f"依赖见 requirements.txt，详情见 edge-gamma22.log。", "edge-gamma22", 0x30)
@@ -40,6 +43,7 @@ def _startup_failure(error: BaseException) -> None:
 try:
     import agent
     import broker
+    from flyout_client import FlyoutHost, MenuCommand
     import icons
 except Exception as _e:  # capstone / numpy / Pillow missing, or targets.json malformed
     _startup_failure(_e)
@@ -52,14 +56,12 @@ shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 WM_APP = 0x8000
-WM_TRAY, WM_REFRESH = WM_APP + 1, WM_APP + 2
+WM_TRAY, WM_REFRESH, WM_MENU_CLOSED = WM_APP + 1, WM_APP + 2, WM_APP + 3
 WM_QUERYENDSESSION, WM_ENDSESSION = 0x0011, 0x0016
 WM_SETTINGCHANGE = 0x001A
-WM_DESTROY, WM_COMMAND, WM_LBUTTONUP, WM_RBUTTONUP, WM_NULL = 0x0002, 0x0111, 0x0202, 0x0205, 0x0000
+WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP = 0x0002, 0x0202, 0x0205
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
-MF_STRING, MF_GRAYED, MF_SEPARATOR, MF_CHECKED = 0x0, 0x1, 0x800, 0x8
-TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x2, 0x100
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
 ID_TOGGLE, ID_LOG, ID_RESCAN, ID_EXIT, ID_DWM, ID_DWM_LOG = 1, 2, 3, 5, 6, 7
 
@@ -67,6 +69,8 @@ LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 k32.CreateMutexW.restype = wintypes.HANDLE
 k32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+k32.GetModuleHandleW.restype = wintypes.HMODULE
 user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.DefWindowProcW.restype = LRESULT
 user32.CreateWindowExW.restype = wintypes.HWND
@@ -76,12 +80,10 @@ user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LP
 user32.LoadImageW.restype = wintypes.HANDLE
 user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.CreatePopupMenu.restype = wintypes.HMENU
-user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR]
-user32.TrackPopupMenu.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.LPVOID]
-user32.DestroyMenu.argtypes = [wintypes.HMENU]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
 shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, wintypes.LPVOID]
+shell32.Shell_NotifyIconW.restype = wintypes.BOOL
 shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
 
 
@@ -103,21 +105,30 @@ class NOTIFYICONDATAW(ctypes.Structure):
 
 def load_settings() -> dict:
     try:
-        return json.loads(SETTINGS.read_text())
-    except (OSError, ValueError):
+        settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {"enabled": True}
+    except ValueError as error:
+        raise ValueError("settings.json 不是有效的 JSON") from error
+    # A damaged existing file must not silently turn a previously disabled fix on.
+    if not isinstance(settings, dict) or type(settings.get("enabled", True)) is not bool:
+        raise ValueError("settings.json 必须是 JSON 对象，enabled 必须是布尔值")
+    return settings
 
 
 def save_settings(settings: dict) -> None:
     tmp = SETTINGS.with_suffix(".tmp")
-    tmp.write_text(json.dumps(settings))
+    tmp.write_text(json.dumps(settings), encoding="utf-8")
     tmp.replace(SETTINGS)
 
 
 def format_tip(lines: list[str], limit: int = 127) -> str:
-    """Fit the tooltip into Windows' 127-char szTip buffer without hiding problems."""
+    """Fit the tooltip into szTip's UTF-16 buffer without hiding problems."""
+    def units(s: str) -> int:
+        return len(s.encode("utf-16-le", errors="surrogatepass")) // 2
+
     text = "\n".join(lines)
-    if len(text) <= limit:
+    if units(text) <= limit:
         return text
     head = lines[:2]
     rest = lines[2:]
@@ -126,14 +137,15 @@ def format_tip(lines: list[str], limit: int = 127) -> str:
     kept = []
     for line in head + urgent + normal:
         cand = "\n".join(kept + [line])
-        if len(cand) <= limit:
+        if units(cand) <= limit:
             kept.append(line)
         else:
-            avail = limit - len("\n".join(kept)) - (1 if kept else 0)
+            avail = limit - units("\n".join(kept)) - (1 if kept else 0)
             if avail >= 6:
-                kept.append(line[:avail - 1] + "…")
+                prefix = line.encode("utf-16-le", errors="surrogatepass")[:2 * (avail - 1)]
+                kept.append(prefix.decode("utf-16-le", errors="ignore") + "…")
             break
-    return "\n".join(kept)[:limit]
+    return "\n".join(kept)
 
 
 BROKER_POLL_S = 2.0
@@ -145,7 +157,10 @@ class Tray:
         self.settings = load_settings()
         self.agent = agent.Agent(enable=self.settings.get("enabled", True))
         self.stopping = False
-        self.pending_toggle = False
+        self.flyout = FlyoutHost(lambda: user32.PostMessageW(self.hwnd, WM_MENU_CLOSED, 0, 0), agent.log)
+        # The UI owns the desired state; only the worker updates the agent or saves settings.
+        self.desired_enabled = self.saved_enabled = self.agent.enable
+        self.settings_error = ""
         self.rescan = False
         self.worker_error = ""          # what stopped the worker's latest round; "" when it ran through
         # The desktop half lives in the privileged broker; this is our last view of it.
@@ -155,13 +170,17 @@ class Tray:
         self.dwm_misses = 0
         self.started = time.monotonic()
         self.icons = {}
+        self.shown = None
+        self.icon_added = False
         self.load_icons()
         self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
         self.proc = WNDPROC(self.wndproc)
         wc = WNDCLASSW(lpfnWndProc=self.proc, hInstance=k32.GetModuleHandleW(None), lpszClassName="EdgeGamma22Tray")
-        user32.RegisterClassW(ctypes.byref(wc))
+        if not user32.RegisterClassW(ctypes.byref(wc)):
+            raise ctypes.WinError(ctypes.get_last_error())
         self.hwnd = user32.CreateWindowExW(0, "EdgeGamma22Tray", "HDR Gamma 2.2", 0, 0, 0, 0, 0, None, None, wc.hInstance, None)
-        self.shown = None
+        if not self.hwnd:
+            raise ctypes.WinError(ctypes.get_last_error())
         self.notify(NIM_ADD)
 
     def load_icons(self) -> None:
@@ -176,7 +195,7 @@ class Tray:
 
     # ---------------------------------------------------------------- status
 
-    def summary(self) -> tuple[str, list[str]]:
+    def summary(self) -> tuple[str, str, list[str]]:
         a = self.agent
         for _ in range(5):  # lock-free snapshot; the worker may be mid-resolve for a while
             try:
@@ -186,9 +205,10 @@ class Tray:
                 time.sleep(0.01)
         else:
             st, unsupported, versions = {}, {}, []
-        apps_on = a.enable != self.pending_toggle      # show a click at once, before the worker acts
+        apps_on = self.desired_enabled      # show a click at once, before the worker acts
         worker_error = self.worker_error
-        apps_error = bool(worker_error) or any(not ok for _l, _r, ok, _t in st.values())
+        settings_error = self.settings_error
+        apps_error = bool(worker_error or settings_error) or any(not ok for _l, _r, ok, _t in st.values())
         level, dwm_text = self.dwm
         if level == "down" and time.monotonic() - self.started < BROKER_GRACE_S:
             level, dwm_text = "pending", "正在等待后台启动…"
@@ -200,7 +220,7 @@ class Tray:
             state, word = "off", "已关闭" if not apps_on and level == "off" else "部分关闭"
         else:
             state, word = "on", "开"
-        lines = [f"HDR Gamma 2.2：{word}", f"桌面：{dwm_text}"]
+        lines = [f"桌面：{dwm_text}"]
         done = "已修正" if a.enable else "已还原"
         running = 0
         for label in versions:  # one line per running app: "Edge 157.0.1: 浏览器 1 · GPU 1 已修正"
@@ -222,52 +242,72 @@ class Tray:
                 lines.append(f"{label} PID {pid} ({role}) 失败: {text[:50]}")
         if worker_error:
             lines.append(f"托盘工作线程出错: {worker_error[:60]}")
-        return state, lines
+        if settings_error:
+            lines.append(f"设置保存失败: {settings_error[:60]}")
+        return state, word, lines
 
     def notify(self, action: int) -> None:
-        state, lines = self.summary()
+        if action == NIM_DELETE:
+            # Do not build a status snapshot or tooltip while the window is being destroyed.
+            if self.icon_added:
+                nid = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), hWnd=self.hwnd, uID=1)
+                shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+            self.icon_added, self.shown = False, None
+            return
+        state, word, lines = self.summary()
         nid = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), hWnd=self.hwnd, uID=1,
                               uFlags=NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage=WM_TRAY,
                               hIcon=self.icons[state])
-        nid.szTip = format_tip(lines)
-        shell32.Shell_NotifyIconW(action, ctypes.byref(nid))
-        self.shown = (state, lines)
+        nid.szTip = format_tip([f"HDR Gamma 2.2：{word}", *lines])
+        action = NIM_ADD if action == NIM_ADD or not self.icon_added else NIM_MODIFY
+        added = shell32.Shell_NotifyIconW(action, ctypes.byref(nid))
+        if not added and action == NIM_MODIFY:
+            added = shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+        self.icon_added = bool(added)
+        self.shown = (state, word, lines) if self.icon_added else None
 
     # ---------------------------------------------------------------- actions
 
     def toggle(self) -> None:
-        self.pending_toggle = not self.pending_toggle
+        self.desired_enabled = not self.desired_enabled
         self.notify(NIM_MODIFY)
 
-    def menu(self) -> None:
-        _state, lines = self.summary()
-        m = user32.CreatePopupMenu()
-        for line in lines:
-            user32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, line)
-        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        apps_on = self.agent.enable != self.pending_toggle
-        user32.AppendMenuW(m, MF_STRING, ID_TOGGLE, "关闭应用修正" if apps_on else "开启应用修正")
+    def menu_commands(self):
+        apps_on = self.desired_enabled
         # Switching the desktop half restarts DWM, so it is a deliberate menu choice,
         # never the casual left click.
         level = self.dwm[0]
-        dwm_action, dwm_label = {
-            "down": ("start", "启动桌面后台"),
-            "off": ("on", "开启桌面修正（屏幕会闪一下）"),
-            "error": ("on", "重新开启桌面修正（屏幕可能闪一下）"),
-        }.get(level, ("off", "关闭桌面修正（屏幕会闪一下）"))
-        user32.AppendMenuW(m, MF_STRING, ID_DWM, dwm_label)
-        user32.AppendMenuW(m, MF_STRING, ID_RESCAN, "重新应用到所有目标进程")
-        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(m, MF_STRING, ID_LOG, "打开应用日志")
-        user32.AppendMenuW(m, MF_STRING, ID_DWM_LOG, "打开桌面日志")
-        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        user32.AppendMenuW(m, MF_STRING, ID_EXIT, "退出托盘（下次登录时启动，桌面后台继续运行）")
-        pt = wintypes.POINT()
-        user32.GetCursorPos(ctypes.byref(pt))
-        user32.SetForegroundWindow(self.hwnd)
-        cmd = user32.TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, self.hwnd, None)
-        user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
-        user32.DestroyMenu(m)
+        dwm_action, dwm_label, dwm_hint = {
+            "down": ("start", "启动桌面后台", None),
+            "off": ("on", "开启桌面修正", "屏幕会闪一下"),
+            "error": ("on", "重新开启桌面修正", "屏幕可能闪一下"),
+        }.get(level, ("off", "关闭桌面修正", "屏幕会闪一下"))
+        commands = [
+            MenuCommand(ID_TOGGLE, "关闭应用修正" if apps_on else "开启应用修正", "\uECAA", separator_before=True),
+            MenuCommand(ID_DWM, dwm_label, "\uE7F4", hint=dwm_hint),
+            MenuCommand(ID_RESCAN, "重新应用到所有目标进程", "\uE72C"),
+            MenuCommand(ID_LOG, "打开应用日志", "\uE8A5", separator_before=True),
+            MenuCommand(ID_DWM_LOG, "打开桌面日志", "\uE8A5"),
+            MenuCommand(ID_EXIT, "退出托盘", "\uE8BB", hint="下次登录时启动，桌面后台继续运行", separator_before=True),
+        ]
+        return commands, dwm_action
+
+    def menu(self) -> None:
+        if self.stopping:
+            return
+        state, word, lines = self.summary()
+        commands, dwm_action = self.menu_commands()
+
+        def allow_foreground(pid):
+            user32.SetForegroundWindow(self.hwnd)
+            user32.AllowSetForegroundWindow(pid)
+
+        try:
+            self.flyout.open(self.hwnd, state, word, lines, commands, dwm_action, allow_foreground)
+        except OSError as error:
+            agent.log(f"tray menu could not open: {error}")
+
+    def apply_menu_choice(self, cmd: int, dwm_action: str) -> None:
         if cmd == ID_TOGGLE:
             self.toggle()
         elif cmd == ID_RESCAN:
@@ -281,16 +321,26 @@ class Tray:
         elif cmd == ID_EXIT:
             user32.DestroyWindow(self.hwnd)
 
+    def consume_menu_choice(self) -> None:
+        result = self.flyout.take_choice()
+        if result and result[0] and not self.stopping:
+            self.apply_menu_choice(*result)
+
     def wndproc(self, hwnd, msg, wparam, lparam):
         if msg == WM_TRAY:
             if lparam in (WM_LBUTTONUP, WM_RBUTTONUP):
                 self.menu()
             return 0
         if msg == WM_REFRESH:
-            if self.summary() != self.shown:
+            if not self.icon_added or self.summary() != self.shown:
                 self.notify(NIM_MODIFY)
+            self.consume_menu_choice()  # also recover a completed reply if PostMessage failed
+            return 0
+        if msg == WM_MENU_CLOSED:
+            self.consume_menu_choice()
             return 0
         if msg == self.taskbar_created:  # Explorer restarted
+            self.icon_added = False
             self.load_icons()
             self.notify(NIM_ADD)
             return 0
@@ -305,6 +355,7 @@ class Tray:
                 self.stopping = True
             return 0
         if msg == WM_DESTROY:
+            self.stopping = True
             self.notify(NIM_DELETE)
             user32.PostQuitMessage(0)
             return 0
@@ -341,16 +392,32 @@ class Tray:
                 agent.log(f"desktop: {view[0]} - {view[1]}")
             self.dwm = view
 
+    def converge_settings(self) -> None:
+        desired = self.desired_enabled
+        if self.agent.enable != desired:
+            self.agent.set_enabled(desired)
+            agent.log(f"fix {'enabled' if desired else 'disabled'} from tray")
+        # Saving is independent of reconciling the running state. Retry a failed save
+        # without repeating the switch or blocking the rest of the worker's round.
+        enabled = self.agent.enable
+        self.settings["enabled"] = enabled
+        error = ""
+        if self.saved_enabled != enabled:
+            try:
+                save_settings(self.settings)
+            except OSError as e:
+                error = f"{type(e).__name__}: {e}"
+            else:
+                self.saved_enabled = enabled
+        if error != self.settings_error:
+            agent.log(f"settings save failed: {error}" if error else "settings saved again")
+            self.settings_error = error
+
     def worker(self) -> None:
         while not self.stopping:
             error = ""
             try:
-                if self.pending_toggle:
-                    self.agent.set_enabled(not self.agent.enable)
-                    self.pending_toggle = False  # before anything that can fail: the next round must not toggle back
-                    self.settings["enabled"] = self.agent.enable
-                    save_settings(self.settings)
-                    agent.log(f"fix {'enabled' if self.agent.enable else 'disabled'} from tray")
+                self.converge_settings()
                 if self.rescan:
                     self.agent.set_enabled(self.agent.enable, full=True)
                     self.rescan = False
@@ -369,6 +436,10 @@ class Tray:
             time.sleep(0.5)
 
     def run(self) -> None:
+        try:
+            self.flyout.start()
+        except OSError as error:
+            agent.log(f"tray menu could not prewarm: {error}")
         worker = threading.Thread(target=self.worker, daemon=True)
         worker.start()
         msg = wintypes.MSG()
@@ -380,6 +451,7 @@ class Tray:
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             self.stopping = True
+            self.flyout.close()
             worker.join()  # finish the current operation before either exit path
 
 

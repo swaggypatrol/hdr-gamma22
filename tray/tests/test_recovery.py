@@ -4,7 +4,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agent
@@ -88,8 +88,17 @@ def bare_tray():
     """A Tray without window, icon or settings file, whose agent is a mock with nothing running."""
     t = tray.Tray.__new__(tray.Tray)
     t.agent, t.hwnd = Mock(enable=True, status={}, unsupported={}, versions=[]), None
-    t.stopping = t.pending_toggle = t.rescan = False
+    t.agent.set_enabled.side_effect = lambda enabled, **kwargs: setattr(t.agent, "enable", enabled)
+    t.settings = {"enabled": True}
+    t.desired_enabled = t.saved_enabled = True
+    t.settings_error = ""
+    t.stopping = t.rescan = False
+    t.flyout = Mock()
+    t.flyout.take_choice.return_value = None
     t.worker_error, t.dwm, t.started = "", ("ok", "已修正"), 0.0
+    t.icons = {"on": 1, "off": 2, "error": 3}
+    t.icon_added, t.shown = False, None
+    t.taskbar_created = 0xC000
     return t
 
 
@@ -113,13 +122,72 @@ class TrayExit(unittest.TestCase):
         self.assertIn("RuntimeError: simulated loop failure", text)
         self.assertNotIn("tray exited", text)
 
+    def test_unwritable_log_does_not_hide_startup_error(self):
+        with (patch.object(tray.Path, "open", side_effect=OSError("log locked")),
+              patch.object(tray.ctypes.windll.user32, "MessageBoxW") as box):
+            tray._startup_failure(RuntimeError("settings problem"))
+        box.assert_called_once()
+        self.assertIn("settings problem", box.call_args.args[1])
+
     def test_selecting_exit_in_the_menu_closes_the_tray_window(self):
         t = bare_tray()
         t.hwnd = 42
         with patch.object(tray, "user32") as ui:
-            ui.TrackPopupMenu.return_value = tray.ID_EXIT
+            t.flyout.take_choice.side_effect = [None, (tray.ID_EXIT, "off"), None]
             t.menu()
+            t.flyout.open.assert_called_once()
+            t.wndproc(42, tray.WM_MENU_CLOSED, tray.ID_EXIT, 0)
+            ui.DestroyWindow.assert_not_called()
+            t.wndproc(42, tray.WM_MENU_CLOSED, 0, 0)
+            t.wndproc(42, tray.WM_MENU_CLOSED, 0, 0)
         ui.DestroyWindow.assert_called_once_with(42)
+
+    def test_cancel_or_owner_shutdown_discards_menu_action(self):
+        t = bare_tray()
+        for choice, stopping in ((0, False), (tray.ID_TOGGLE, True)):
+            t.stopping = stopping
+            t.flyout.take_choice.return_value = choice, "off"
+            with patch.object(t, "apply_menu_choice") as apply:
+                t.wndproc(42, tray.WM_MENU_CLOSED, 0, 0)
+                apply.assert_not_called()
+
+    def test_regular_refresh_also_consumes_a_completed_menu_reply(self):
+        t = bare_tray()
+        t.notify = Mock()
+        t.flyout.take_choice.return_value = tray.ID_DWM, "off"
+        t.wndproc(None, tray.WM_REFRESH, 0, 0)
+        self.assertEqual(t.pending_dwm, "off")
+
+    def test_menu_captures_the_desktop_action_behind_its_visible_label(self):
+        t = bare_tray()
+        for level, expected, label in (("down", "start", "启动"), ("off", "on", "开启"),
+                                       ("error", "on", "重新开启"), ("ok", "off", "关闭")):
+            with self.subTest(level=level):
+                t.dwm = (level, "")
+                commands, action = t.menu_commands()
+                self.assertEqual({command.id for command in commands},
+                                 {tray.ID_DWM, tray.ID_TOGGLE, tray.ID_RESCAN, tray.ID_LOG, tray.ID_DWM_LOG, tray.ID_EXIT})
+                by_id = {command.id: command for command in commands}
+                self.assertTrue(by_id[tray.ID_DWM].label.startswith(label))
+                self.assertEqual(by_id[tray.ID_DWM].hint, {
+                    "down": None, "off": "屏幕会闪一下", "error": "屏幕可能闪一下", "ok": "屏幕会闪一下"
+                }[level])
+                self.assertEqual([c.id for c in commands if c.separator_before], [tray.ID_TOGGLE, tray.ID_LOG, tray.ID_EXIT])
+                self.assertTrue(all(c.icon for c in commands))
+                self.assertEqual(action, expected)
+                t.apply_menu_choice(tray.ID_DWM, action)
+                self.assertEqual(t.pending_dwm, expected)
+        t.desired_enabled = False
+        self.assertEqual(t.menu_commands()[0][0].label, "开启应用修正")
+
+    def test_menu_uses_structured_heading_and_body(self):
+        t = bare_tray()
+        t.menu()
+        _, state, word, lines, commands, action, _ = t.flyout.open.call_args.args
+        self.assertEqual((state, word), ("on", "开"))
+        self.assertEqual(lines[0], "桌面：已修正")
+        self.assertEqual(commands[0].label, "关闭应用修正")
+        self.assertEqual(action, "off")
 
     def test_exit_asked_while_waiting_for_the_broker_starts_no_patch(self):
         t = bare_tray()
@@ -141,6 +209,7 @@ class TrayExit(unittest.TestCase):
         with patch.object(tray.user32, "GetMessageW", return_value=0):
             t.run()
         self.assertEqual(finished, [True])
+        t.flyout.close.assert_called_once()
 
     def test_message_loop_failure_is_an_abnormal_exit(self):
         t = bare_tray()
@@ -154,16 +223,51 @@ class TrayExit(unittest.TestCase):
 class TrayWorker(unittest.TestCase):
     """A round of the worker that fails must neither repeat its side effects nor go unnoticed."""
 
-    def test_failed_settings_save_does_not_toggle_back(self):
+    def test_failed_settings_save_retries_without_toggling_back_or_blocking_worker(self):
         t = bare_tray()
-        t.settings, t.pending_toggle = {}, True
-        def stop():
-            t.stopping = True
-        t.serve_desktop = stop
-        with (patch.object(tray, "save_settings", side_effect=[OSError("settings.json is locked"), None]),
-              patch.object(tray.agent, "log"), patch.object(tray.time, "sleep")):
+        t.desired_enabled = False
+        rounds = []
+        def serve():
+            rounds.append((t.saved_enabled, t.summary()))
+            t.stopping = len(rounds) == 3
+        t.serve_desktop = serve
+        failures = [OSError("settings.json is locked"), OSError("settings.json is locked"), None]
+        with (patch.object(tray, "save_settings", side_effect=failures) as save,
+              patch.object(tray.agent, "log") as log, patch.object(tray.time, "sleep"),
+              patch.object(tray.user32, "PostMessageW")):
             t.worker()
-        t.agent.set_enabled.assert_called_once()   # a second call would have switched the fix back
+        t.agent.set_enabled.assert_called_once_with(False)
+        self.assertEqual(save.call_count, 3)
+        self.assertEqual(t.agent.tick.call_count, 2)
+        self.assertEqual([saved for saved, _ in rounds], [True, True, False])
+        self.assertEqual([view[0] for _, view in rounds], ["error", "error", "off"])
+        self.assertIn("settings.json is locked", rounds[0][1][2][-1])
+        self.assertEqual(t.settings_error, "")
+        self.assertEqual(t.worker_error, "")
+        self.assertEqual([c.args[0] for c in log.call_args_list], [
+            "fix disabled from tray", "settings save failed: OSError: settings.json is locked",
+            "settings saved again",
+        ])
+
+    def test_click_during_worker_switch_is_not_lost(self):
+        t = bare_tray()
+        t.notify = Mock()
+        t.toggle()
+
+        def apply(enabled):
+            if not enabled:
+                t.toggle()  # simulate the UI changing its mind during the worker's operation
+            t.agent.enable = enabled
+
+        t.agent.set_enabled.side_effect = apply
+        with patch.object(tray, "save_settings"), patch.object(tray.agent, "log"):
+            t.converge_settings()
+            self.assertTrue(t.desired_enabled)
+            self.assertFalse(t.agent.enable)
+            t.converge_settings()
+        self.assertEqual(t.agent.set_enabled.call_args_list, [call(False), call(True)])
+        self.assertTrue(t.agent.enable)
+        self.assertTrue(t.saved_enabled)
 
     def test_fault_that_stays_is_logged_once_and_shown_until_it_clears(self):
         t = bare_tray()
@@ -177,7 +281,7 @@ class TrayWorker(unittest.TestCase):
             t.worker()
         self.assertEqual([call.args[0] for call in log.call_args_list],
                          ["worker error: OSError: unresolved hold", "worker running again"])
-        state, lines = shown[2]                    # after two failed rounds
+        state, _, lines = shown[2]                 # after two failed rounds
         self.assertEqual(state, "error")
         self.assertIn("unresolved hold", lines[-1])
         self.assertEqual(shown[3][0], "on")        # after the round that ran through
@@ -196,6 +300,13 @@ class TrayWorker(unittest.TestCase):
         self.assertLessEqual(len(tip), 127)
         self.assertIn("Codex 不支持", tip)
 
+    def test_format_tip_counts_utf16_without_splitting_surrogate_pairs(self):
+        tip = tray.format_tip(["状态", "\U0001f600" * 100])
+        self.assertLessEqual(len(tip.encode("utf-16-le")) // 2, 127)
+        self.assertTrue(tip.endswith("…"))
+        data = tray.NOTIFYICONDATAW()
+        data.szTip = tip  # the actual WCHAR[128] accepts it
+
     def test_summary_clears_stale_unsupported_and_deduplicates_rows(self):
         t = bare_tray()
         t.agent.versions = ["Edge 158"]
@@ -204,28 +315,80 @@ class TrayWorker(unittest.TestCase):
             10: ("Edge 158", "browser", False, "unsupported"),
             11: ("Edge 158", "gpu", False, "unsupported"),
         }
-        state, lines = t.summary()
+        state, _, lines = t.summary()
         self.assertEqual(state, "error")
         self.assertEqual([l for l in lines if "不支持" in l], ["Edge 158 不支持: setter signature matched 0 functions"])
         self.assertFalse(any("失败" in l for l in lines))
         # Once the unsupported app exits, the stale error disappears.
         t.agent.status.clear()
-        state, lines = t.summary()
+        state, _, lines = t.summary()
         self.assertEqual(state, "on")
         self.assertFalse(any("不支持" in l for l in lines))
 
-    def test_toggle_flips_pending_toggle_and_save_settings_is_atomic(self):
+    def test_toggle_changes_desired_state_and_save_settings_is_atomic(self):
         t = bare_tray()
         t.notify = Mock()
         t.toggle()
-        self.assertTrue(t.pending_toggle)
+        self.assertFalse(t.desired_enabled)
         t.toggle()
-        self.assertFalse(t.pending_toggle)
+        self.assertTrue(t.desired_enabled)
+        t.agent.set_enabled.assert_not_called()
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory())) / "settings.json"
         with patch.object(tray, "SETTINGS", tmp):
+            self.assertEqual(tray.load_settings(), {"enabled": True})
             tray.save_settings({"enabled": False})
+            self.assertEqual(tray.load_settings(), {"enabled": False})
         self.assertEqual(tmp.read_text(), '{"enabled": false}')
         self.assertFalse(tmp.with_suffix(".tmp").exists())
+
+    def test_bad_existing_settings_are_rejected_instead_of_enabling_the_fix(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory())) / "settings.json"
+        with patch.object(tray, "SETTINGS", tmp):
+            for value in ("null", "[]", '{"enabled":"false"}', '{"enabled":0}', "{"):
+                with self.subTest(value=value):
+                    tmp.write_text(value, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "settings.json"):
+                        tray.load_settings()
+
+
+class TrayIcon(unittest.TestCase):
+    def test_initial_add_failure_is_retried_without_a_status_change(self):
+        t = bare_tray()
+        with patch.object(tray.shell32, "Shell_NotifyIconW", side_effect=[0, 0, 1]) as notify:
+            t.notify(tray.NIM_ADD)
+            self.assertIsNone(t.shown)
+            self.assertFalse(t.icon_added)
+            t.wndproc(None, tray.WM_REFRESH, 0, 0)
+            self.assertFalse(t.icon_added)
+            t.wndproc(None, tray.WM_REFRESH, 0, 0)
+            self.assertTrue(t.icon_added)
+            t.wndproc(None, tray.WM_REFRESH, 0, 0)
+        self.assertEqual([c.args[0] for c in notify.call_args_list], [tray.NIM_ADD] * 3)
+        self.assertEqual(t.shown, t.summary())
+
+    def test_modify_failure_readds_and_explorer_restart_invalidates_registration(self):
+        t = bare_tray()
+        t.load_icons = Mock()
+        with patch.object(tray.shell32, "Shell_NotifyIconW", side_effect=[1, 0, 1, 0, 1]) as notify:
+            t.notify(tray.NIM_ADD)
+            t.toggle()
+            self.assertTrue(t.icon_added)
+            t.wndproc(None, t.taskbar_created, 0, 0)
+            self.assertFalse(t.icon_added)
+            t.wndproc(None, tray.WM_REFRESH, 0, 0)
+            self.assertTrue(t.icon_added)
+        self.assertEqual([c.args[0] for c in notify.call_args_list],
+                         [tray.NIM_ADD, tray.NIM_MODIFY, tray.NIM_ADD, tray.NIM_ADD, tray.NIM_ADD])
+
+    def test_delete_uses_only_icon_identity(self):
+        t = bare_tray()
+        t.icon_added = True
+        t.summary = Mock(side_effect=AssertionError("no status needed"))
+        with patch.object(tray.shell32, "Shell_NotifyIconW", return_value=1) as notify:
+            t.notify(tray.NIM_DELETE)
+            t.notify(tray.NIM_DELETE)
+        self.assertEqual([c.args[0] for c in notify.call_args_list], [tray.NIM_DELETE])
+        self.assertFalse(t.icon_added)
 
 
 class AgentResilience(unittest.TestCase):
@@ -250,7 +413,7 @@ class AgentResilience(unittest.TestCase):
             self.assertNotIn(101, a.done)
             a.tick()
             self.assertIn(101, a.done)
-            state, lines = t.summary()
+            state, _, lines = t.summary()
             self.assertEqual(state, "error")
             self.assertTrue(any("101" in line and "无法确认进程角色" in line for line in lines))
             self.assertFalse(any("没有目标应用" in line for line in lines))
