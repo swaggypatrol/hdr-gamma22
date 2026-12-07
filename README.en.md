@@ -53,8 +53,8 @@ What it promises:
    notification area.
 
 The program is not code-signed, so SmartScreen may say "Windows protected your PC": click "More info",
-then "Run anyway". No Python to install: the package carries a private copy that does not affect any
-Python already on your PC.
+then "Run anyway". No Python or .NET runtime to install: the package carries a private Python and a
+self-contained Fluent tray menu that do not affect anything already on your PC.
 
 It installs to `C:\Program Files\hdr-gamma22` and starts at every sign-in.
 
@@ -102,8 +102,9 @@ The detailed documentation is in Chinese:
 
 ## Install from source
 
-Requires LLVM clang (`C:\Program Files\LLVM\bin\clang.exe`) and Python 3.12 with the packages in
-`tray\requirements.txt`. In an administrator PowerShell:
+Requires LLVM clang (`C:\Program Files\LLVM\bin\clang.exe`), Python 3.12 with the packages in
+`tray\requirements.txt`, and the .NET 10 Windows SDK (to build the WPF tray menu in `tray\flyout`).
+In an administrator PowerShell:
 
 ```powershell
 .\install.ps1 -AllowInitialRestart   # builds the broker if needed, registers and starts both tasks
@@ -117,7 +118,7 @@ Release packages are built by GitHub Actions (`.github/workflows/release.yml`): 
 
 ```
 broker\      desktop half (C): the only process that touches DWM; re-applies after DWM restarts
-tray\        app half and tray icon (Python): patches Edge and friends, and controls the broker
+tray\        app half and tray icon (Python) plus the Fluent tray menu (tray\flyout, C#/WPF): patches Edge and friends, and controls the broker
 installer\   double-click install / uninstall scripts and the packaging script
 docs\        documentation
 ```

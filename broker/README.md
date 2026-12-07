@@ -93,13 +93,14 @@ Windows 更新后不再匹配时，按 [恢复手册](docs/05-Windows更新后�
 都在管理员 PowerShell 里运行。通常用上一级目录的 `install.ps1` / `uninstall.ps1`，它们会调用这里的脚本。
 
 ```powershell
-.\build.ps1                          # 编译两个目标；先请 broker 优雅退出，成功后重新启动
+.\build.ps1                          # 先编译两个目标，再请 broker 优雅退出、替换并重新启动
+.\build.ps1 -BuildOnly               # 仅编译 .new.exe，不停止后台或替换在用文件
 .\install.ps1                        # 注册并启动计划任务。默认只接管已经 PATCHED 的 DWM
 .\install.ps1 -AllowInitialRestart    # 当前未打补丁时，明确接受一次受门控的重启（屏幕会闪）
 .\uninstall.ps1                      # 请求一次受门控的还原（可能闪屏），成功后注销任务
 ```
 
-- 构建不强杀 broker，避免它正挂起着 DWM 时被打断；编译失败保留旧的可执行文件。
+- 构建不强杀 broker，避免它正挂起着 DWM 时被打断；编译失败保留旧的可执行文件和运行状态。
 - 维护时一律用 `quit`。任务设置了 `AllowHardTerminate=false`。
 - 非管理员直接运行 `run` 会报错退出，必须经计划任务启动。
 - 卸载时如果因全屏、远程、熔断等无法还原，脚本会报错并留下一个已暂停的 broker 和被禁用的任务；

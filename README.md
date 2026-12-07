@@ -48,7 +48,7 @@ Windows 11 开了 HDR 之后，桌面、网页和大部分普通软件的暗部�
 3. 安装过程中屏幕会黑一下（重启一次 DWM），这是正常的。完成后右下角托盘里出现 γ 图标。
 
 程序没有数字签名，Windows 可能弹出“已保护你的电脑”：点“更多信息”→“仍要运行”。
-不用另外装 Python，安装包里自带了一份只给它自己用的，不影响你电脑上已有的 Python。
+不用另外装 Python 或 .NET，安装包里自带了私有 Python 和自包含的托盘菜单程序，不影响你电脑上已有的环境。
 
 装在 `C:\Program Files\hdr-gamma22`，登录 Windows 时自动启动。
 
@@ -90,6 +90,7 @@ Windows 11 开了 HDR 之后，桌面、网页和大部分普通软件的暗部�
 | 文档 | 内容 |
 |---|---|
 | [使用手册](docs/使用手册.md) | 托盘、菜单、弹窗、各种常见情况 |
+| [托盘菜单](docs/托盘菜单.md) | Windows 11 Fluent 托盘菜单的设计与协议 |
 | [架构](docs/架构.md) | 两个后台进程怎么分工、怎么通信 |
 | [维护手册](docs/维护手册.md) | 从源码安装、编译、测试、排查、增加应用 |
 | [验证状态](docs/验证状态.md) | 哪些实测过、哪些没有 |
@@ -98,8 +99,8 @@ Windows 11 开了 HDR 之后，桌面、网页和大部分普通软件的暗部�
 
 ## 从源码安装
 
-需要 LLVM clang（`C:\Program Files\LLVM\bin\clang.exe`）和 Python 3.12，
-并装好 `tray\requirements.txt` 里的包。在管理员 PowerShell 里：
+需要 LLVM clang（`C:\Program Files\LLVM\bin\clang.exe`）、Python 3.12（装好 `tray\requirements.txt` 里的包）
+和 .NET 10 Windows SDK（用于编译 `tray\flyout` 的 Fluent 菜单）。在管理员 PowerShell 里：
 
 ```powershell
 .\install.ps1 -AllowInitialRestart   # 需要时编译 broker，注册并启动两个计划任务
@@ -113,7 +114,7 @@ Windows 11 开了 HDR 之后，桌面、网页和大部分普通软件的暗部�
 
 ```
 broker\      桌面那一半（C）：唯一接触 DWM 的后台进程，看住补丁，DWM 重启后自动补上
-tray\        应用那一半 + 托盘图标（Python）：处理 Edge 等应用，也是 broker 的控制台
+tray\        应用那一半 + 托盘图标（Python）+ Fluent 圆角菜单（tray\flyout，C#/WPF）：处理 Edge 等应用，也是 broker 的控制台
 installer\   双击安装 / 卸载用的脚本，以及打包脚本
 docs\        文档
 ```
