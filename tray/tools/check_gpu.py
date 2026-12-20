@@ -11,17 +11,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import agent, resolve, targets
+import agent, resolve
 
 READ_ONLY = 0x0010 | 0x0400 | 0x1000  # VM_READ | QUERY_INFORMATION | QUERY_LIMITED_INFORMATION
 
 
 def main() -> int:
-    all_targets = targets.load()
-    names = {t.exe for t in all_targets if t.enabled}
+    apps = agent.Agent()
     bad = 0
     seen = 0
-    procs = agent.processes(names)
+    procs = apps.running()
     for pid, (ppid, exe) in sorted(procs.items()):
         try:
             p = agent.Proc(pid, READ_ONLY)
@@ -32,7 +31,7 @@ def main() -> int:
                 bad += 1
             continue
         try:
-            target = targets.match(all_targets, p.image())
+            target = apps.target_for(p, p.image())
             role = agent.role_of(p.command_line())
             if target is None or role == "other":
                 continue

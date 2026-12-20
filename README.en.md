@@ -31,8 +31,9 @@ Bright scenes look fine; dark scenes go grey. In SDR mode this conversion does n
   surfaces, so they use gamma 2.2. The desktop, Explorer and ordinary windowed apps are all fixed.
 - **Chromium-based apps**: Edge, Chrome and some Electron apps produce their own HDR output when HDR is
   on, bypassing the path above. The same correction is applied in their process memory. Enabled by
-  default: Edge, Chrome, the Codex desktop app, the Claude desktop app, DeepSeek Harness. WebView2 is off
-  by default (Windows Search and many system components use it).
+  default: Edge, Chrome, the Codex desktop app, the Claude desktop app and DeepSeek Harness. The tray also
+  detects packaged Electron apps such as Antigravity and corrects compatible builds automatically.
+  WebView2 is off by default because Windows Search and many system components use it.
 - **A γ tray icon** shows the status and holds the switches for both halves.
 
 What it promises:

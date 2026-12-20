@@ -30,7 +30,8 @@ Windows 11 开了 HDR 之后，桌面、网页和大部分普通软件的暗部�
   桌面、资源管理器、游戏启动器、普通窗口化软件都跟着变好。
 - **Chromium 系应用**：Edge、Chrome 和一些 Electron 应用开 HDR 后会自己走 HDR 输出，绕开了上面那条路，
   所以单独在它们的进程内存里做同样的修正。默认处理 Edge、Chrome、Codex 桌面版、Claude 桌面版、
-  DeepSeek Harness；WebView2 默认关闭（Windows 搜索等很多系统组件都在用它）。
+  DeepSeek Harness。托盘还会自动识别 Antigravity 等采用常见打包方式的 Electron 客户端，兼容性检查通过后才修正。
+  WebView2 默认关闭（Windows 搜索等很多系统组件都在用它）。
 - **托盘图标 γ**：看状态、开关两部分修正，都在点开的菜单里。
 
 几点保证：

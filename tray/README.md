@@ -37,10 +37,13 @@
 | Claude 桌面版 | 主程序本身 | 本机未安装，从未运行 |
 | WebView2 | `msedge.dll` | 默认关闭：它被很多程序共用，包括 Windows 搜索 |
 
-进程必须**文件名和完整路径同时匹配**才会被处理。只按名字是不够的：`claude.exe` 也是 Claude Code
+显式配置的进程必须**文件名和完整路径同时匹配**才会被处理。只按名字是不够的：`claude.exe` 也是 Claude Code
 命令行（`%USERPROFILE%\.local\bin\claude.exe`），它不是 Chromium，不能碰。单元测试固定了这一点。
 
-`targets.json` 每一项的字段、增减应用的步骤见[维护手册](../docs/维护手册.md#增加或停用一个应用)。
+开启 `auto_electron` 后，托盘对清单外的文件名检查当前会话的同路径父子进程。应用须位于本地固定磁盘，
+带有 `resources/app.asar` 或 `resources/app/package.json` 及 Chromium 资源，并运行 GPU 或渲染子进程。
+渲染进程只用于确认主进程。自动识别结果只在内存中保留，关闭托盘不会改写清单。
+配置和排除方法见[维护手册](../docs/维护手册.md#增加或停用一个应用)。
 
 ## 改了什么，怎么找到的
 

@@ -221,8 +221,8 @@ class Proc:
             addr = base + size
 
 
-def processes(names: set[str]) -> dict[int, tuple[int, str]]:
-    """Running processes whose executable name is in `names`: pid -> (parent pid, exe name)."""
+def processes(names: set[str] | None = None) -> dict[int, tuple[int, str]]:
+    """One process snapshot, optionally filtered by executable name."""
     snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -231,7 +231,7 @@ def processes(names: set[str]) -> dict[int, tuple[int, str]]:
     ok = k32.Process32FirstW(snap, ctypes.byref(entry))
     while ok:
         exe = entry.szExeFile.lower()
-        if exe in names:
+        if names is None or exe in names:
             out[entry.th32ProcessID] = (entry.th32ParentProcessID, exe)
         ok = k32.Process32NextW(snap, ctypes.byref(entry))
     error = ctypes.get_last_error()
@@ -249,6 +249,50 @@ def role_of(cmdline: str) -> str:
     if "--type=" not in cmdline:
         return "browser"
     return "other"
+
+
+def session_id(pid: int) -> int | None:
+    session = wintypes.DWORD()
+    if k32.ProcessIdToSessionId(pid, ctypes.byref(session)):
+        return session.value
+    return None
+
+
+def electron_pair(parent: int, child: int, exe: str, session: int):
+    """Only query metadata until a local Electron browser and its own child agree."""
+    if session_id(parent) != session or session_id(child) != session:
+        return None
+    with contextlib.closing(Proc(parent, 0x1000)) as browser:
+        image = Path(browser.image())
+        if not image.name:
+            raise OSError("browser path not ready")
+        if (image.name.lower() != exe or not image.is_absolute() or len(image.drive) != 2
+                or k32.GetDriveTypeW(image.anchor) != 3):  # DRIVE_FIXED
+            return None
+        target = targets_mod.electron_app(image)
+        if not target:
+            return None
+        role = role_of(browser.command_line())
+        if role == "unknown":
+            raise OSError("browser role not ready")
+        if role != "browser":
+            return None
+        with contextlib.closing(Proc(child, 0x1000)) as p:
+            child_image = Path(p.image())
+            if not child_image.name:
+                raise OSError("child path not ready")
+            started, spawned = browser.created(), p.created()
+            if child_image != image or spawned < started:
+                return None
+            args = p.command_line().split()
+            if not args:
+                raise OSError("child role not ready")
+            types = [arg for arg in args if arg.startswith("--type=")]
+            if types == ["--type=gpu-process"]:
+                return {parent: (image, target, started), child: (image, target, spawned)}
+            if types == ["--type=renderer"]:
+                return {parent: (image, target, started)}  # evidence for the browser only
+    return None
 
 
 # --------------------------------------------------------- suspension journal
@@ -476,8 +520,12 @@ def refresh_displays(pid: int) -> int:
 class Agent:
     def __init__(self, enable: bool = True, targets: list | None = None):
         self.enable = enable
-        self.targets = targets_mod.load() if targets is None else targets
+        self.targets, auto = targets_mod.load_config() if targets is None else (targets, False)
         self.names = {t.exe for t in self.targets if t.enabled}
+        self.reserved = {t.exe for t in self.targets}
+        self.session = session_id(os.getpid()) if auto else None
+        self.checks_left: dict[tuple[int, int, str], int] = {}
+        self.detected: dict[int, tuple[Path, targets_mod.Target, int]] = {}
         self.plans: dict[tuple, dict | None] = {}
         self.done: set[int] = set()
         self.attempts: dict[int, int] = {}      # waits for the process role or Chromium module
@@ -501,6 +549,7 @@ class Agent:
         self.enable = enable
         self.full_pass_all = self.full_pass_all or full
         if full:
+            self.checks_left.clear()
             self.plans = {k: v for k, v in self.plans.items() if v is not None}
             self.unsupported.clear()
             self.attempts.clear()
@@ -508,6 +557,40 @@ class Agent:
         self.status.clear()
         self.failures.clear()
         self.retry_at.clear()
+
+    def running(self) -> dict[int, tuple[int, str]]:
+        if self.session is None:
+            return processes(self.names)
+        snapshot = processes()
+        # Keep a confirmed browser across GPU restarts. Never promote its name
+        # or directory to a persistent rule for other processes.
+        self.detected = {pid: entry for pid, entry in self.detected.items()
+                         if pid in snapshot and snapshot[pid][1] == entry[1].exe}
+        checks = {}
+        for child, (parent, exe) in snapshot.items():
+            if exe in self.reserved or parent not in snapshot or snapshot[parent][1] != exe:
+                continue
+            pair = (parent, child, exe)
+            left = self.checks_left.get(pair, MAX_ATTEMPTS)
+            checks[pair] = 0  # cache both matches and definitive misses until exit
+            if not left:
+                continue
+            try:
+                found = electron_pair(parent, child, exe, self.session)
+            except OSError:  # a newly spawned child may not have a readable command line yet
+                checks[pair] = left - 1
+                continue
+            if found:
+                self.detected.update(found)
+        self.checks_left = checks
+        return {pid: info for pid, info in snapshot.items()
+                if info[1] in self.names or pid in self.detected}
+
+    def target_for(self, p: Proc, image: str):
+        if p.pid in self.detected:
+            path, target, started = self.detected[p.pid]
+            return target if path == Path(image) and p.created() == started else None
+        return targets_mod.match(self.targets, image)
 
     def plan_for(self, module: Path, target, label: str):
         st = module.stat()
@@ -522,7 +605,7 @@ class Agent:
                     f"{b['setter_source']}, {len(b['callers'])} call site(s)")
                 self.plans[key] = plan
                 self.unsupported.pop(label, None)
-            except Exception as e:  # fail closed: never patch an unresolved image
+            except resolve.ResolveError as e:  # transient I/O errors use the normal retry path
                 log(f"{label}: UNSUPPORTED - {e}")
                 self.unsupported[label] = str(e)
                 self.plans[key] = None
@@ -545,7 +628,7 @@ class Agent:
             image = p.image()
             if self.strict_restore and not image:
                 raise OSError("could not verify image path")
-            target = targets_mod.match(self.targets, image)
+            target = self.target_for(p, image)
             if target is None:
                 self.done.add(pid)  # same file name, different program
                 return
@@ -585,7 +668,10 @@ class Agent:
             plan = self.plan_for(module, target, label)
             if plan is None:
                 self.done.add(pid)
-                self.status[pid] = (label, role, False, "unsupported")
+                # An unrecognised auto-discovered build never received a plan.
+                # It must not block switching off or uninstalling the correction.
+                if self.enable or pid not in self.detected:
+                    self.status[pid] = (label, role, False, "unsupported")
                 return
             journal_hold(p)
             started = time.perf_counter()
@@ -631,7 +717,7 @@ class Agent:
     def tick(self) -> None:
         if JOURNAL.exists():
             recover_suspended()
-        procs = processes(self.names)
+        procs = self.running()
         live = set(procs)
         self.done &= live
         for table in (self.status, self.attempts, self.failures, self.retry_at, self.waiting):

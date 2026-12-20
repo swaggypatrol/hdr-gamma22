@@ -1,7 +1,7 @@
 """Which applications are corrected, and how their processes are recognised.
 
-A process belongs to a target only when its executable name matches AND its full image
-path starts with one of the target's directory prefixes. The name alone is never enough:
+Explicit rules reserve an executable name, even when disabled. The image path
+must also start with a configured directory prefix. The name alone is never enough:
 `claude.exe` is both the Claude desktop app (Electron) and the Claude Code command-line
 tool, and only the former may be touched.
 
@@ -78,8 +78,30 @@ def parse(entries: list) -> list[Target]:
     return out
 
 
+def load_config(path: Path = CONFIG) -> tuple[list[Target], bool]:
+    config = json.loads(path.read_text(encoding="utf-8"))
+    # Old, hand-maintained configurations stay explicit-only.
+    auto = config.get("auto_electron", False)
+    if type(auto) is not bool:
+        raise ValueError("auto_electron must be a JSON boolean")
+    return parse(config["targets"]), auto
+
+
 def load(path: Path = CONFIG) -> list[Target]:
-    return parse(json.loads(path.read_text(encoding="utf-8"))["targets"])
+    return load_config(path)[0]
+
+
+def electron_app(image: Path) -> Target | None:
+    """Identify a packaged Electron app. Chromium resources alone also match CEF and browsers."""
+    root = image.parent
+    resources = root / "resources"
+    if not ((resources / "app.asar").is_file() or (resources / "app" / "package.json").is_file()):
+        return None
+    required = ("icudtl.dat", "resources.pak", "v8_context_snapshot.bin")
+    if (root / "libcef.dll").exists() or not all((root / file).is_file() for file in required):
+        return None
+    module = "chrome.dll" if (root / "chrome.dll").is_file() else ""
+    return Target(image.stem, image.name.lower(), (str(root).lower() + "\\",), module, True)
 
 
 def match(targets: list[Target], image_path: str) -> Target | None:
