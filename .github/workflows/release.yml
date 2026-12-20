@@ -107,6 +107,7 @@ jobs:
           & "$app\broker\dwmgamma.exe" check
 
       - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.publish != 'true'
         with:
           name: hdr-gamma22-v${{ steps.version.outputs.version }}
           path: |
