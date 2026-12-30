@@ -8,6 +8,17 @@ static void test_config(void) {
     wchar_t *args[]={L"unit",L"run"};
     assert(load_config(2,args));
     assert(cfg.gamma==2.2 && cfg.max_kills_per_window==3 && cfg.restore==0);
+    assert(cfg.refresh_wallpaper && cfg.restart_searchhost && cfg.restart_nvidia_overlay);
+    assert(config_field("restart_nvidia_overlay","false",2));
+    assert(cfg.refresh_wallpaper && cfg.restart_searchhost && !cfg.restart_nvidia_overlay);
+    assert(config_field("restart_searchhost","false",2));
+    assert(cfg.refresh_wallpaper && !cfg.restart_searchhost && !cfg.restart_nvidia_overlay);
+    assert(config_field("refresh_wallpaper","false",2));
+    assert(!cfg.refresh_wallpaper && !cfg.restart_searchhost && !cfg.restart_nvidia_overlay);
+    assert(!config_field("refresh_wallpaper","true",1));
+    assert(!config_field("restart_searchhost","1",3));
+    assert(!config_field("restart_nvidia_overlay","off",2));
+    assert(load_config(2,args));
     assert(!config_field("max_kills_per_window","4",3));
     assert(!config_field("kill_window_min","1",3));
     assert(!config_field("gamma","NaN",3));
@@ -59,8 +70,11 @@ static void test_budget(void) {
 static void test_config_rollback(void) {
     wchar_t *args[]={L"unit",L"run"}; wchar_t path[MAX_PATH]; full_path(path,L"config.json");
     config_defaults(); assert(load_config(2,args) && cfg.gamma==2.2);
-    assert(atomic_write(L"config.json","{\"gamma\":2.4,\"hold_min\":45}"));
+    assert(atomic_write(L"config.json","{\"gamma\":2.4,\"hold_min\":45,\"restart_nvidia_overlay\":false}"));
     assert(load_config(2,args) && cfg.gamma==2.4 && cfg.hold_min==45);
+    assert(!cfg.restart_nvidia_overlay && cfg.refresh_wallpaper && cfg.restart_searchhost);
+    assert(atomic_write(L"config.json","{\"restart_nvidia_overlay\":true,\"restart_searchhost\":\"false\"}"));
+    assert(!load_config(2,args) && !cfg.restart_nvidia_overlay && cfg.restart_searchhost);
     // A broken edit must leave every previous value in force, not defaults and not a mix.
     assert(atomic_write(L"config.json","{\"gamma\":2.6,\"hold_min\":45,}"));
     assert(!load_config(2,args) && cfg.gamma==2.4 && cfg.hold_min==45);

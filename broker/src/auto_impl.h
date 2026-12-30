@@ -3,7 +3,7 @@
 #include <errno.h>
 #include <ctype.h>
 
-#define APP_VERSION_A "0.3.8"          // the one place the version is written
+#define APP_VERSION_A "0.3.9"          // the one place the version is written
 #define APP_VERSION L"" APP_VERSION_A
 #define WM_TRACK (WM_APP + 1)
 static wchar_t g_root[MAX_PATH], g_version[80] = L"unknown", g_sha[65] = L"unknown";
@@ -194,6 +194,7 @@ static int load_whitelist(const wchar_t *path) {
 typedef struct {
     double gamma, brightness;
     int restore, allow_when_locked;
+    int refresh_wallpaper, restart_searchhost, restart_nvidia_overlay;
     int startup_delay_s, debounce_hdr_s, debounce_topology_s, debounce_sdr_s;
     int max_kills_per_window, kill_window_min, hold_min, poll_hdr_s, heartbeat_s;
     wchar_t whitelist_file[MAX_PATH], dll_override[MAX_PATH];
@@ -208,9 +209,15 @@ static int config_field(const char *key, const char *v, int kind) {
     if (!strcmp(key,"dll_override") || !strcmp(key,"whitelist_file")) {
         return kind == 1 && wide_utf8(!strcmp(key,"dll_override") ? cfg.dll_override : cfg.whitelist_file,MAX_PATH,v);
     }
-    if (!strcmp(key,"allow_when_locked")) {
-        if (kind!=2) return 0;
-        cfg.allow_when_locked=!strcmp(v,"true");
+    struct { const char *key; int *value; } flags[] = {
+        {"allow_when_locked",&cfg.allow_when_locked},
+        {"refresh_wallpaper",&cfg.refresh_wallpaper},
+        {"restart_searchhost",&cfg.restart_searchhost},
+        {"restart_nvidia_overlay",&cfg.restart_nvidia_overlay},
+    };
+    for (size_t i=0;i<sizeof(flags)/sizeof(flags[0]);i++) if (!strcmp(key,flags[i].key)) {
+        if (kind!=2 || (strcmp(v,"true") && strcmp(v,"false"))) return 0;
+        *flags[i].value=!strcmp(v,"true");
         return 1;
     }
     if (kind!=3) return 0;
@@ -238,6 +245,7 @@ static int config_field(const char *key, const char *v, int kind) {
 static void config_defaults(void) {
     memset(&cfg,0,sizeof(cfg));
     cfg.gamma=2.2; cfg.brightness=1; cfg.allow_when_locked=1;
+    cfg.refresh_wallpaper=cfg.restart_searchhost=cfg.restart_nvidia_overlay=1;
     cfg.startup_delay_s=10; cfg.debounce_hdr_s=5; cfg.debounce_topology_s=10; cfg.debounce_sdr_s=20;
     cfg.max_kills_per_window=3; cfg.kill_window_min=10; cfg.hold_min=30; cfg.poll_hdr_s=2; cfg.heartbeat_s=60;
 }
@@ -943,7 +951,7 @@ static void do_action(int patch) {
     wcscpy_s(g_last_action,80,patch?L"restart_patch":L"restart_original"); stamp(g_action_time,40);
     log_line(ok?LOG_INFO:LOG_ERROR,L"action %ls result=%d kills_in_window=%d\n",g_last_action,ok,g_kill_n);
     if (find_dwm(g_pid)) nightlight_schedule(); // g_pid is the DWM inspected above; another one means it was replaced
-    refresh_shell(); // only after a budgeted restart attempt
+    refresh_shell(cfg.refresh_wallpaper,cfg.restart_searchhost,cfg.restart_nvidia_overlay);
     g_next_status=GetTickCount64()+5000;
     if (ok) { g_failures=0; g_restore_request=0; g_error[0]=0; }
     else fail_action();

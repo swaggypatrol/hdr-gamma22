@@ -133,7 +133,7 @@ internal sealed class FlyoutWindow : Window
         envelope.Union(verticalEdge ? new Rect(anchor.X, anchor.Y - 48, 0, 96)
                                     : new Rect(anchor.X - 48, anchor.Y, 96, 0));
         // Room for drop shadow (BlurRadius=22 + ShadowDepth=5) and spring overshoot without clipping.
-        envelope.Inflate(28, 28);
+        envelope.Inflate(38, 38);
         var monitor = request.Monitor;
         int px = Math.Max(monitor[0], (int)Math.Floor(envelope.Left * scale));
         int py = Math.Max(monitor[1], (int)Math.Floor(envelope.Top * scale));
@@ -299,6 +299,7 @@ internal sealed class FlyoutWindow : Window
     {
         frame = next;
         outline.Data = next.Outline;
+        outline.Opacity = next.SurfaceOpacity;
         overlay.Clip = next.Outline;
         overlay.Opacity = next.ContentOpacity;
         contentScale.ScaleX = next.ContentScaleX;
@@ -313,7 +314,7 @@ internal sealed class FlyoutWindow : Window
         if (closing) return;
         closing = true;
         Choice = choice;
-        if (!Animate || !IsLoaded) { Close(); return; }
+        if (!Animate || !IsLoaded || frame.Outline.IsEmpty()) { Close(); return; }
         closeFrom = frame;
         overlay.IsHitTestVisible = false;
         StartFrames();

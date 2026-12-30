@@ -497,29 +497,39 @@ static BOOL CALLBACK redraw_desktop(HWND w, LPARAM unused) {
     return TRUE;
 }
 
-static void refresh_shell(void) {
+static void refresh_shell(int wallpaper, int search, int overlay) {
+    if (!wallpaper && !search && !overlay) {
+        LOG(L"shell refresh disabled\n");
+        return;
+    }
     Sleep(2000);            // let the new DWM come up and the shell reconnect first
-    wchar_t wp[MAX_PATH] = L"";
-    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, wp, 0) && wp[0])
-        SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wp, SPIF_SENDCHANGE);
-    EnumWindows(redraw_desktop, 0);
+    const wchar_t *result = L"disabled";
+    if (wallpaper) {
+        wchar_t wp[MAX_PATH] = L"";
+        result = L"none";
+        if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, wp, 0) && wp[0])
+            result = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wp, SPIF_SENDCHANGE) ? L"re-set" : L"failed";
+        EnumWindows(redraw_desktop, 0);
+    }
 
     DWORD session = g_session, s;
     int ended = 0;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    HANDLE snap = (search || overlay) ? CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) : INVALID_HANDLE_VALUE;
     PROCESSENTRY32W pe = {sizeof(pe)};
     if (snap != INVALID_HANDLE_VALUE) {
         for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
             // NVIDIA Overlay keeps a full-screen transparent window that turns black and swallows
             // every click after DWM restarts (2026-10-19); NVIDIA App starts it again in seconds.
-            if (_wcsicmp(pe.szExeFile, L"SearchHost.exe") && _wcsicmp(pe.szExeFile, L"NVIDIA Overlay.exe")) continue;
+            if ((!search || _wcsicmp(pe.szExeFile, L"SearchHost.exe")) &&
+                (!overlay || _wcsicmp(pe.szExeFile, L"NVIDIA Overlay.exe"))) continue;
             if (!ProcessIdToSessionId(pe.th32ProcessID, &s) || s != session) continue;
             HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
             if (h) { if (TerminateProcess(h, 0)) ended++; CloseHandle(h); }
         }
         CloseHandle(snap);
     }
-    LOG(L"shell refreshed (wallpaper %ls, SearchHost / NVIDIA Overlay processes ended: %d)\n", wp[0] ? L"re-set" : L"none", ended);
+    LOG(L"shell refreshed (wallpaper %ls, SearchHost=%d NVIDIA Overlay=%d, processes ended: %d)\n",
+        result, search, overlay, ended);
 }
 
 static void usage(void) {

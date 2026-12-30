@@ -74,6 +74,11 @@ Windows 更新后不再匹配时，按 [恢复手册](docs/05-Windows更新后�
 - 未知字段、重复的键、类型不对、数值越界都会被拒绝。
 - `max_kills_per_window` 只允许 1 到 3，`kill_window_min` 不能小于 10：硬上限不能通过配置放宽。
 - `policy` 可以是 `keep`（默认）或 `restore`（HDR 关闭时主动还原，每次切换各闪一次）。后者从没用过。
+- 从 broker 0.3.9 起，主动重启 DWM 后的三个兼容措施可分别关闭。只接受 JSON 布尔值，旧配置缺少这些字段时均为 `true`。修改开关本身不会重启 DWM，下一次主动重启时生效：
+  - `refresh_wallpaper`：重新设置当前壁纸并重绘桌面，避免背景变黑。
+  - `restart_searchhost`：结束本会话的 SearchHost，由 Windows 自行重启，避免搜索面板空白。
+  - `restart_nvidia_overlay`：结束本会话的 NVIDIA Overlay，由 NVIDIA App 自行重启，避免黑色浮层遮挡点击。
+  - 三项都关时跳过整个外壳刷新步骤；夜间模式恢复不受影响。若关闭后遇到上述现象，把对应项改回 `true`。
 - `whitelist_file` 非空时替换内置白名单：每行一个 32 位十六进制 digest，支持 `#` 注释。
 - `dll_override`（命令行 `--dll`）只用于离线测试，不要在正式配置里指向别的 DLL。
 - 路径支持直接写 UTF-8 和 `\\` 转义；不支持 `\uXXXX`，不接受嵌套 JSON。

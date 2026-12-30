@@ -13,5 +13,8 @@
   "heartbeat_s": 60,
   "whitelist_file": "",
   "allow_when_locked": true,
+  "refresh_wallpaper": true,
+  "restart_searchhost": true,
+  "restart_nvidia_overlay": true,
   "dll_override": ""
 }

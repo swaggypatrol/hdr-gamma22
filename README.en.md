@@ -4,7 +4,7 @@
 
 With HDR turned on, Windows 11 shows the shadows of the desktop, web pages and most ordinary apps
 washed out: blacks look grey, as if behind a thin fog. This small tool makes Windows decode SDR content
-with a plain gamma 2.2 instead, so dark things are dark again. With HDR off it does nothing.
+with a plain gamma 2.2 instead. By default, toggling HDR does not restart the desktop. App correction has its own switch.
 
 **[Download the latest release](https://github.com/swaggypatrol/hdr-gamma22/releases/latest)**, extract it, double-click `Setup.cmd`.
 
@@ -39,8 +39,11 @@ Bright scenes look fine; dark scenes go grey. In SDR mode this conversion does n
 What it promises:
 
 - **No file on disk is modified**, system or application. All changes live in memory; uninstalling,
-  signing out or a DWM restart undoes them. One exception: after it restarts DWM, it turns Night light off
-  and on once (a registry state value) so Night light takes effect again.
+  signing out or a DWM restart undoes them. If Night light was on, the broker toggles its registry
+  state off and on after DWM restarts to restore the tint.
+- After requesting a desktop restart, the broker refreshes the wallpaper and ends Windows Search UI and
+  NVIDIA Overlay processes in this session so they can relaunch. Each workaround can be disabled
+  separately in [broker/config.json](broker/config.json).
 - **If it does not recognise something, it does not touch it.** After a Windows or browser update that
   no longer matches known code, it stops and says so in the tray.
 - **No network access**; nothing is collected or uploaded.
@@ -70,8 +73,8 @@ no need to uninstall first.
 - Windows 11 x64, signed in with an administrator account. ARM PCs are not supported.
 - Every `dwmcore.dll` tested so far is a 10.0.26100.x build (used by 24H2, 25H2 and Insider 26300).
   23H2 is untested; when a build is not recognised, the tray shows a warning and the desktop is left alone.
-- Tested: Edge 157 and 158, the Codex desktop app, DeepSeek Harness. Chrome and the Claude desktop app are
-  listed but have not been tested yet.
+- Tested: Edge 157 and 158, the Codex desktop app, DeepSeek Harness. The logs show successful correction
+  of both browser and GPU processes in Claude desktop; its colours have not been checked visually. Chrome is untested.
 - It reads and writes other processes' memory (that is how it works), so some antivirus products may
   flag it. All source code is here; read it or build it yourself.
 - It is a small tool made mainly for the author's own PC. It is written to be cautious, but comes with no
@@ -88,6 +91,7 @@ clearly grey. Hovering over the tray icon also shows the status of each half.
 | Icon | Meaning |
 |---|---|
 | **γ** | desktop and apps are corrected |
+| γ in a broken ring | waiting for the desktop or restoring apps |
 | γ in a grey disc | you turned one half off in the menu |
 | γ in a grey triangle | one half needs attention (for example, not recognised after an update); click for details |
 

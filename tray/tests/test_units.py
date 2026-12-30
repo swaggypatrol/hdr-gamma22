@@ -51,6 +51,15 @@ class TargetMatching(unittest.TestCase):
         self.assertIsNone(self.name_for(
             r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\157.0.4341.42\msedgewebview2.exe"))
 
+    def test_enabled_accepts_only_json_booleans(self):
+        entry = {"name": "X", "exe": "x.exe", "dirs": ["C:\\Program Files\\Xapp\\"]}
+        self.assertTrue(targets.parse([entry])[0].enabled)
+        for flag in (True, False):
+            self.assertIs(targets.parse([dict(entry, enabled=flag)])[0].enabled, flag)
+        for flag in ("false", "true", None, 0, 1, []):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "enabled"):
+                targets.parse([dict(entry, enabled=flag)])
+
     def test_malformed_entries_are_rejected(self):
         ok = {"name": "X", "exe": "x.exe", "dirs": ["C:\\Program Files\\Xapp\\"]}
         targets.parse([ok])
@@ -621,7 +630,7 @@ class TrayIcons(unittest.TestCase):
             icons = importlib.import_module("icons")
             for light in (False, True):
                 paths = icons.asset_paths(assets, light=light)
-                self.assertEqual(set(paths), {"on", "off", "error"})
+                self.assertEqual(set(paths), {"on", "pending", "off", "error"})
                 for path in paths.values():
                     self.assertTrue(path.is_file(), path)
 

@@ -87,8 +87,11 @@ class Resume(unittest.TestCase):
 def bare_tray():
     """A Tray without window, icon or settings file, whose agent is a mock with nothing running."""
     t = tray.Tray.__new__(tray.Tray)
-    t.agent, t.hwnd = Mock(enable=True, status={}, unsupported={}, versions=[]), None
-    t.agent.set_enabled.side_effect = lambda enabled, **kwargs: setattr(t.agent, "enable", enabled)
+    t.agent, t.hwnd = Mock(enable=True, idle=False, status={}, unsupported={}, versions=[]), None
+    def switch(enabled, **kwargs):
+        t.agent.enable, t.agent.idle = enabled, not enabled
+    t.agent.set_enabled.side_effect = switch
+    t.wake = Mock()
     t.settings = {"enabled": True}
     t.desired_enabled = t.saved_enabled = True
     t.settings_error = ""
@@ -96,7 +99,7 @@ def bare_tray():
     t.flyout = Mock()
     t.flyout.take_choice.return_value = None
     t.worker_error, t.dwm, t.started = "", ("ok", "已修正"), 0.0
-    t.icons = {"on": 1, "off": 2, "error": 3}
+    t.icons = {"on": 1, "off": 2, "error": 3, "pending": 4}
     t.icon_added, t.shown = False, None
     t.taskbar_created = 0xC000
     return t
@@ -222,6 +225,22 @@ class TrayExit(unittest.TestCase):
 
 class TrayWorker(unittest.TestCase):
     """A round of the worker that fails must neither repeat its side effects nor go unnoticed."""
+
+    def test_off_sleeps_until_desktop_poll_and_actions_wake_worker(self):
+        t = bare_tray()
+        t.notify = Mock()
+        t.desired_enabled = t.saved_enabled = t.agent.enable = False
+        t.agent.idle = True
+        t.serve_desktop = Mock()
+        t.wake.wait.side_effect = lambda _: setattr(t, "stopping", True)
+        with patch.object(tray.user32, "PostMessageW"):
+            t.worker()
+        t.wake.wait.assert_called_once_with(tray.BROKER_POLL_S)
+        for cmd in (tray.ID_RESCAN, tray.ID_DWM, tray.ID_TOGGLE):
+            t.wake.reset_mock()
+            t.apply_menu_choice(cmd, "on")
+            t.wake.set.assert_called_once()
+        self.assertTrue(t.desired_enabled)
 
     def test_failed_settings_save_retries_without_toggling_back_or_blocking_worker(self):
         t = bare_tray()
@@ -352,6 +371,21 @@ class TrayWorker(unittest.TestCase):
 
 
 class TrayIcon(unittest.TestCase):
+    def test_waiting_and_restore_have_a_distinct_icon_but_faults_win(self):
+        t = bare_tray()
+        t.dwm = ("pending", "等待安全时机")
+        self.assertEqual(t.summary()[:2], ("pending", "桌面等待中"))
+        t.dwm, t.started = ("down", ""), time.monotonic()
+        self.assertEqual(t.summary()[0], "pending")
+        t.dwm = ("ok", "已修正")
+        t.desired_enabled = False
+        self.assertEqual(t.summary()[:2], ("pending", "还原中"))
+        t.worker_error = "interrupted"
+        self.assertEqual(t.summary()[0], "error")
+        t.worker_error = ""
+        t.agent.enable, t.agent.idle = False, True
+        self.assertEqual(t.summary()[0], "off")
+
     def test_initial_add_failure_is_retried_without_a_status_change(self):
         t = bare_tray()
         with patch.object(tray.shell32, "Shell_NotifyIconW", side_effect=[0, 0, 1]) as notify:
@@ -389,6 +423,81 @@ class TrayIcon(unittest.TestCase):
             t.notify(tray.NIM_DELETE)
         self.assertEqual([c.args[0] for c in notify.call_args_list], [tray.NIM_DELETE])
         self.assertFalse(t.icon_added)
+
+
+class DisabledAgent(unittest.TestCase):
+    def setUp(self):
+        self.agent = agent.Agent(enable=False, targets=[])
+        self.journal = self.enterContext(patch.object(agent, "JOURNAL"))
+        self.journal.exists.return_value = False
+        self.procs = {42: (1, "app.exe")}
+        self.scan = self.enterContext(patch.object(agent, "processes", return_value=self.procs))
+        self.handle = self.enterContext(patch.object(self.agent, "handle", side_effect=self.finish))
+
+    def finish(self, pid, procs):
+        self.agent.done.add(pid)
+        self.agent.status[pid] = ("X", "gpu", True, "restored")
+
+    def test_one_snapshot_even_at_startup_then_idle_until_manual_retry_or_enable(self):
+        a = self.agent
+        a.tick()
+        self.assertTrue(a.idle)
+        self.assertFalse(a.status)
+        self.procs[43] = (1, "app.exe")
+        a.tick()
+        self.scan.assert_called_once()
+        self.handle.assert_called_once_with(42, self.procs)
+        a.set_enabled(False, full=True)
+        a.tick()
+        self.assertTrue(a.idle)
+        self.assertEqual(self.scan.call_count, 2)
+        a.set_enabled(True)
+        self.assertFalse(a.idle)
+        a.tick()
+        self.assertEqual(self.scan.call_count, 3)
+        self.assertEqual(set(a.status), {42, 43})
+
+    def test_unfinished_batch_keeps_retrying_but_ignores_new_apps_and_helpers(self):
+        a = self.agent
+        self.procs[44] = (42, "app.exe")
+        a.waiting[44] = 42
+        self.handle.side_effect = lambda pid, _: a.retry_at.update({pid: time.monotonic() + 10})
+        a.tick()
+        self.assertFalse(a.idle)
+        self.procs[43] = (1, "app.exe")
+        a.tick()
+        self.assertFalse(a.idle)
+        self.handle.side_effect = self.finish
+        a.retry_at[42] = 0
+        a.tick()
+        self.assertTrue(a.idle)
+        self.assertEqual([c.args[0] for c in self.handle.call_args_list], [42, 42])
+
+    def test_failed_restore_remains_visible_until_target_exits(self):
+        a = self.agent
+        a.done.add(42)
+        a.status[42] = ("X", "gpu", False, "failed")
+        a.tick()
+        self.assertFalse(a.idle)
+        self.assertIn(42, a.status)
+        self.procs.clear()
+        a.tick()
+        self.assertTrue(a.idle)
+        self.assertFalse(a.status)
+
+    def test_idle_still_checks_recovery_journal(self):
+        self.agent.tick()
+        self.journal.exists.return_value = True
+        with patch.object(agent, "recover_suspended", side_effect=OSError("unresolved hold")):
+            with self.assertRaises(OSError):
+                self.agent.tick()
+        self.scan.assert_called_once()
+
+    def test_uninstaller_retains_results_and_retry_semantics(self):
+        self.agent.strict_restore = True
+        self.agent.tick()
+        self.assertFalse(self.agent.idle)
+        self.assertIn(42, self.agent.status)
 
 
 class AgentResilience(unittest.TestCase):

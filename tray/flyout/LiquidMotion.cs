@@ -8,11 +8,12 @@ internal readonly record struct LiquidPose(double Center, double Near, double Wi
     double RadiusX, double RadiusY, double Tension);
 internal sealed record LiquidFrame(Geometry Outline, double ContentOpacity,
     double ContentScaleX, double ContentScaleY,
-    double ContentOffsetX, double ContentOffsetY, bool Finished, LiquidPose Pose);
+    double ContentOffsetX, double ContentOffsetY, bool Finished, LiquidPose Pose,
+    double SurfaceOpacity = 1);
 
 internal sealed class LiquidMotion
 {
-    public const double EnterSeconds = 0.48, ExitSeconds = 0.40;
+    public const double EnterSeconds = 0.28, ExitSeconds = 0.18;
     private const double Power = 2.65;
     private const double CornerRadius = 14.0;
     private const double YStart = -2.2;
@@ -85,59 +86,68 @@ internal sealed class LiquidMotion
         double t = Math.Clamp(elapsedSeconds / EnterSeconds, 0, 1);
         if (t >= 1) return new(BuildOutline(rest), 1, 1, 1, 0, 0, true, rest);
 
-        double lift = Spring(t, 0.66, 6.6);
-        double slide = Spring(Math.Pow(t, 1.25), 1.25, 6.4);
-        double expandW = Spring(Math.Pow(t, 1.30), 1.20, 6.4);
-        double expandD = Spring(Math.Pow(t, 1.18), 1.20, 6.4);
-        double roundness = Smooth(0.18, 0.78, t);
-        double tension = 66 * Smooth(0.01, 0.14, t) * (1 - Smooth(0.35, 0.64, t));
+        // Snap to reading size in ~100 ms. Let the short lift carry most
+        // of the rebound, not the text scale. Track width and center together
+        // so a card near the corner never slides away from the icon sideways.
+        double lift = Spring(t, 0.72, 7.1);
+        double spread = Spring(t, 1.50, 6.4);
+        double depth = Spring(t, 1.42, 6.4);
+        double roundness = Smooth(0.08, 0.54, t);
+        double tension = 62 * Smooth(0, 0.13, t) * (1 - Smooth(0.24, 0.54, t));
 
         LiquidPose pose = new(
-            Mix(originCenter, rest.Center, slide),
+            Mix(originCenter, rest.Center, spread),
             Mix(Hidden.Near, rest.Near, lift),
-            Mix(Hidden.Width, rest.Width, expandW),
-            Mix(Hidden.Depth, rest.Depth, expandD),
+            Mix(Hidden.Width, rest.Width, spread),
+            Mix(Hidden.Depth, rest.Depth, depth),
             Mix(Hidden.RadiusX, rest.RadiusX, roundness),
             Mix(Hidden.RadiusY, rest.RadiusY, roundness),
             tension);
 
-        double opacity = Smooth(0.05, 0.28, t);
+        double opacity = Smooth(0.08, 0.34, t);
         var (scaleX, scaleY, offsetX, offsetY) = ContentTransform(pose);
         return new(BuildOutline(pose), opacity, scaleX, scaleY, offsetX, offsetY, false, pose);
     }
 
     public LiquidFrame Exit(LiquidFrame startFrame, double elapsedSeconds)
     {
-        double t = Math.Clamp(elapsedSeconds / ExitSeconds, 0, 1);
+        LiquidPose start = startFrame.Pose;
+        // Gravity points toward the taskbar on all four edges. Time to fall
+        // scales with sqrt(distance), including when a second click interrupts entry.
+        double hiddenTip = Hidden.Near + Hidden.Depth;
+        double amount = Math.Clamp((start.Near + start.Depth - hiddenTip) /
+            Math.Max(rest.Near + rest.Depth - hiddenTip, 1), 0, 1);
+        double duration = ExitSeconds * Math.Sqrt(Math.Max(0.09, amount));
+        double t = Math.Clamp(elapsedSeconds / duration, 0, 1);
         if (t <= 0) return startFrame with { Finished = false };
         if (t >= 1)
         {
-            var (endSx, endSy, endOx, endOy) = ContentTransform(Hidden);
-            return new(Geometry.Empty, 0, endSx, endSy, endOx, endOy, true, Hidden);
+            var end = Hidden with { Center = originCenter };
+            var (endSx, endSy, endOx, endOy) = ContentTransform(end);
+            return new(Geometry.Empty, 0, endSx, endSy, endOx, endOy, true, end, 0);
         }
 
-        LiquidPose start = startFrame.Pose;
-        // A cancelled, barely visible opening should not produce a second, larger droplet.
-        double amount = Math.Clamp((start.Near - Hidden.Near) / Math.Max(rest.Near - Hidden.Near, 1), 0, 1);
-        double pullX = Smooth(0.0, 0.92, Math.Pow(t, 0.88));
-        double pullW = Smooth(0.0, 0.94, Math.Pow(t, 0.86));
-        double pullD = Smooth(0.06, 0.96, Math.Pow(t, 0.95));
-        double morphBack = Smooth(0.10, 0.75, t);
-        double anticipate = amount * 3.0 * Math.Sin(Math.PI * Smooth(0.0, 0.32, t));
-        double tension = 66 * Smooth(0.04, 0.26, t) * (1 - Smooth(0.74, 0.99, t));
+        // Small initial velocity + constant acceleration. Pinch in slightly
+        // ahead of the fall; the bridge absorbs the last few frames, no bounce.
+        double fall = t * (0.28 + 0.72 * t);
+        double pinch = fall + 0.40 * t * (1 - t);
+        double morphBack = Smooth(0.20, 0.94, t);
+        double tension = Mix(start.Tension, 62 * amount, Smooth(0, 0.45, t))
+            * (1 - Smooth(0.74, 1, t));
 
         LiquidPose pose = new(
-            Mix(start.Center, originCenter, pullX),
-            Mix(start.Near, Hidden.Near, Math.Pow(t, 2.05)) + anticipate,
-            Mix(start.Width, Hidden.Width, pullW),
-            Mix(start.Depth, Hidden.Depth, pullD),
+            Mix(start.Center, originCenter, pinch),
+            Mix(start.Near, Hidden.Near, fall),
+            Mix(start.Width, Hidden.Width, pinch),
+            Mix(start.Depth, Hidden.Depth, fall),
             Mix(start.RadiusX, Hidden.RadiusX, morphBack),
             Mix(start.RadiusY, Hidden.RadiusY, morphBack),
-            start.Tension * (1 - Smooth(0.0, 0.24, t)) + amount * tension);
+            tension);
 
-        double opacity = startFrame.ContentOpacity * (1 - Smooth(0.65, 0.92, t));
+        double opacity = startFrame.ContentOpacity * (1 - Smooth(0.46, 0.84, t));
         var (scaleX, scaleY, offsetX, offsetY) = ContentTransform(pose);
-        return new(BuildOutline(pose), opacity, scaleX, scaleY, offsetX, offsetY, false, pose);
+        return new(BuildOutline(pose), opacity, scaleX, scaleY, offsetX, offsetY, false, pose,
+            1 - Smooth(0.78, 1, t));
     }
 
     // Signed distance approximation to a box with G2 curvature-continuous superelliptical corners.

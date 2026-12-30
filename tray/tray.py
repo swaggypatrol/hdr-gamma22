@@ -9,7 +9,7 @@ administrator, and such an application would otherwise be left half patched.
 A click (either button) shows the status of both halves and the menu. Nothing is switched by
 the click itself: toggling the application fix re-processes every running app, and switching
 the desktop half restarts DWM, so both are deliberate menu choices.
-Icon: γ = everything on, γ in a grey disc = some part switched off,
+Icon: γ = everything on, γ in a broken ring = waiting, γ in a grey disc = some part switched off,
 γ in a grey triangle = some part needs attention.
 """
 from __future__ import annotations
@@ -41,7 +41,17 @@ def _startup_failure(error: BaseException) -> None:
 
 
 try:
-    import agent
+    # NumPy loads OpenBLAS through agent -> resolve. This tray needs no BLAS
+    # thread pool. Restore the environment before launching any child process.
+    _previous_threads = os.environ.get("OPENBLAS_NUM_THREADS")
+    try:
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
+        import agent
+    finally:
+        if _previous_threads is None:
+            os.environ.pop("OPENBLAS_NUM_THREADS", None)
+        else:
+            os.environ["OPENBLAS_NUM_THREADS"] = _previous_threads
     import broker
     from flyout_client import FlyoutHost, MenuCommand
     import icons
@@ -157,6 +167,7 @@ class Tray:
         self.settings = load_settings()
         self.agent = agent.Agent(enable=self.settings.get("enabled", True))
         self.stopping = False
+        self.wake = threading.Event()
         self.flyout = FlyoutHost(lambda: user32.PostMessageW(self.hwnd, WM_MENU_CLOSED, 0, 0), agent.log)
         # The UI owns the desired state; only the worker updates the agent or saves settings.
         self.desired_enabled = self.saved_enabled = self.agent.enable
@@ -221,10 +232,13 @@ class Tray:
         level, dwm_text = self.dwm
         if level == "down" and time.monotonic() - self.started < BROKER_GRACE_S:
             level, dwm_text = "pending", "正在等待后台启动…"
-        # γ only when both halves are on; the grey disc when either was switched off;
-        # the triangle when either needs attention.
+        restoring = not apps_on and not a.idle
         if apps_error or level in ("error", "down"):
             state, word = "error", "需要处理"
+        elif restoring:
+            state, word = "pending", "还原中"
+        elif level == "pending":
+            state, word = "pending", "桌面等待中"
         elif not apps_on or level == "off":
             state, word = "off", "已关闭" if not apps_on and level == "off" else "部分关闭"
         else:
@@ -238,7 +252,9 @@ class Tray:
             if browsers or gpus:
                 running += 1
                 lines.append(f"{label}：浏览器 {browsers} · GPU {gpus} {done}")
-        if not running and not st:
+        if restoring:
+            lines.append("应用：正在还原…")
+        elif not running and not st:
             lines.append("应用：已关闭" if not apps_on else "应用：没有目标应用在运行")
         live_unsupported = {l for l, _r, ok, t in st.values() if not ok and t == "unsupported"}
         for label, err in unsupported.items():
@@ -279,6 +295,7 @@ class Tray:
 
     def toggle(self) -> None:
         self.desired_enabled = not self.desired_enabled
+        self.wake.set()
         self.notify(NIM_MODIFY)
 
     def menu_commands(self):
@@ -294,7 +311,7 @@ class Tray:
         commands = [
             MenuCommand(ID_TOGGLE, "关闭应用修正" if apps_on else "开启应用修正", "\uECAA", separator_before=True),
             MenuCommand(ID_DWM, dwm_label, "\uE7F4", hint=dwm_hint),
-            MenuCommand(ID_RESCAN, "重新应用到所有目标进程", "\uE72C"),
+            MenuCommand(ID_RESCAN, "重新应用到所有目标进程" if apps_on else "重新检查并还原应用", "\uE72C"),
             MenuCommand(ID_LOG, "打开应用日志", "\uE8A5", separator_before=True),
             MenuCommand(ID_DWM_LOG, "打开桌面日志", "\uE8A5"),
             MenuCommand(ID_EXIT, "退出托盘", "\uE8BB", hint="下次登录时启动，桌面后台继续运行", separator_before=True),
@@ -321,8 +338,10 @@ class Tray:
             self.toggle()
         elif cmd == ID_RESCAN:
             self.rescan = True
+            self.wake.set()
         elif cmd == ID_DWM:
             self.pending_dwm = dwm_action
+            self.wake.set()
         elif cmd == ID_LOG:
             shell32.ShellExecuteW(None, "open", str(agent.LOG), None, None, 1)
         elif cmd == ID_DWM_LOG:
@@ -362,6 +381,7 @@ class Tray:
         if msg == WM_ENDSESSION:
             if wparam:
                 self.stopping = True
+                self.wake.set()
             return 0
         if msg == WM_DESTROY:
             self.stopping = True
@@ -423,7 +443,12 @@ class Tray:
             self.settings_error = error
 
     def worker(self) -> None:
-        while not self.stopping:
+        while True:
+            # Clear before reading the UI's requests, never after processing them:
+            # a click during a round must wake the next one immediately.
+            self.wake.clear()
+            if self.stopping:
+                return
             error = ""
             try:
                 self.converge_settings()
@@ -442,7 +467,8 @@ class Tray:
                 agent.log(f"worker error: {error}" if error else "worker running again")
                 self.worker_error = error
             user32.PostMessageW(self.hwnd, WM_REFRESH, 0, 0)
-            time.sleep(0.5)
+            idle = self.agent.idle and not (error or self.settings_error)
+            self.wake.wait(BROKER_POLL_S if idle else 0.5)
 
     def run(self) -> None:
         try:
@@ -460,6 +486,7 @@ class Tray:
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
             self.stopping = True
+            self.wake.set()
             self.flyout.close()
             worker.join()  # finish the current operation before either exit path
 

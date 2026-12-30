@@ -32,7 +32,7 @@
     },
     {
       "name": "Claude",
-      "note": "desktop app only; not installed when added (2026-11-10), never exercised. The AnthropicPBC.Claude_ prefix is confirmed by a 2026-10-24 record of the Store package (...\\AnthropicPBC.Claude_3.6556.2.0_x64__fnn82j28hfe8t\\app\\Claude.exe); the other two are guesses. The Claude Code CLI (%USERPROFILE%\\.local\\bin\\claude.exe) is deliberately outside these prefixes",
+      "note": "Desktop app only; browser and GPU successes logged 2026-12-11. The AnthropicPBC.Claude_ Store prefix is confirmed; not all paths are verified. The Claude Code CLI (%USERPROFILE%\\.local\\bin\\claude.exe) is deliberately outside these prefixes.",
       "exe": "claude.exe",
       "dirs": [
         "%LOCALAPPDATA%\\AnthropicClaude\\",

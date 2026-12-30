@@ -540,6 +540,13 @@ class Agent:
         self.unsupported: dict[str, str] = {}
         self.versions: set[str] = set()
         self.strict_restore = False  # uninstall needs an explicit result for unverifiable candidates
+        # Off: restore one snapshot, including after a restart mid-restore. None means
+        # not yet sampled; an empty batch means no more process enumeration until asked.
+        self._restore_batch: set[int] | None = None
+
+    @property
+    def idle(self) -> bool:
+        return not self.enable and not self.strict_restore and self._restore_batch == set()
 
     def set_enabled(self, enable: bool, full: bool = False) -> None:
         """Re-reconcile every running process in the new mode on the next tick.
@@ -547,6 +554,7 @@ class Agent:
             and retry any previously failed plan resolutions.
         """
         self.enable = enable
+        self._restore_batch = None
         self.full_pass_all = self.full_pass_all or full
         if full:
             self.checks_left.clear()
@@ -717,8 +725,16 @@ class Agent:
     def tick(self) -> None:
         if JOURNAL.exists():
             recover_suspended()
+        if self.idle:
+            return
         procs = self.running()
         live = set(procs)
+        if not self.enable and not self.strict_restore:
+            # New launches are already uncorrected. Don't pull them into an older
+            # batch just because one of its members is still waiting for a retry.
+            if self._restore_batch is not None:
+                live &= self._restore_batch
+            self._restore_batch = live
         self.done &= live
         for table in (self.status, self.attempts, self.failures, self.retry_at, self.waiting):
             for pid in set(table) - live:
@@ -736,7 +752,14 @@ class Agent:
             self.handle(pid, procs)
             if JOURNAL.exists():
                 # A resume or journal cleanup failed. Do not start another hold.
-                break
+                return
+        if self._restore_batch is not None:
+            # A helper waiting on its parent is intentionally ignored, not an
+            # unfinished restore. Keep errors visible until exit or manual retry.
+            pending = any(self.waiting.get(pid) not in live for pid in live - self.done)
+            if not pending and all(ok for _, _, ok, _ in self.status.values()):
+                self._restore_batch.clear()
+                self.status.clear()  # no stale "running" rows once we stop polling
 
 
 def main(argv: list[str]) -> int:

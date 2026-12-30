@@ -1,6 +1,7 @@
 """Native-style tray icons built around a gamma sign (Cambria Bold γ: hooked top and looped tail stay readable at 16 px).
 
 on     γ alone on a transparent background, in the taskbar's glyph colour
+pending γ inside a broken ring (static even during a long wait)
 off    γ knocked out of a grey disc     (the washed-out look of uncorrected Edge)
 error  γ knocked out of a grey triangle (warning shape)
 
@@ -14,6 +15,7 @@ FONT = r"C:\Windows\Fonts\cambriab.ttf"
 GAMMA = "γ"
 SIZES = (16, 20, 24, 32, 40, 48, 64)
 SS = 4  # supersampling factor
+STATES = ("on", "pending", "off", "error")
 
 
 def taskbar_is_light() -> bool:
@@ -30,7 +32,7 @@ def asset_paths(assets_dir: Path, light: bool | None = None) -> dict[str, Path]:
     light = taskbar_is_light() if light is None else light
     theme = "light" if light else "dark"
     paths = {}
-    for state in ("on", "off", "error"):
+    for state in STATES:
         path = assets_dir / f"gamma-{state}-{theme}.ico"
         if not path.is_file():
             raise FileNotFoundError(f"missing tray icon asset: {path}")
@@ -61,6 +63,10 @@ def draw(state: str, size: int, light: bool):
     if state == "on":
         # Same size and position as the γ inside the disc, so only the background changes.
         mask, rgb = gamma_mask(n, n * 0.62, n / 2, n / 2), glyph_rgb
+    elif state == "pending":
+        mask, rgb = gamma_mask(n, n * 0.49, n / 2, n / 2), glyph_rgb
+        pad = n / 20
+        ImageDraw.Draw(mask).arc((pad, pad, n - pad, n - pad), -58, 232, fill=255, width=round(n * 0.09))
     else:
         shape = Image.new("L", (n, n), 0)
         d = ImageDraw.Draw(shape)
@@ -98,7 +104,7 @@ def build(out_dir: Path, light: bool | None = None) -> dict[str, Path]:
     theme = "light" if light else "dark"
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {}
-    for state in ("on", "off", "error"):
+    for state in STATES:
         frames = [draw(state, s, light) for s in SIZES]
         path = out_dir / f"gamma-{state}-{theme}.ico"
         frames[-1].save(path, format="ICO", sizes=[(s, s) for s in SIZES], append_images=frames[:-1])
@@ -110,13 +116,11 @@ if __name__ == "__main__":
     from PIL import Image
 
     here = Path(__file__).resolve().parent
-    for old in (here / "assets").glob("*.ico"):
-        old.unlink()
     build(here / "assets", False)
     build(here / "assets", True)
-    sheet = Image.new("RGBA", (3 * 110, 90), (32, 32, 32, 255))
+    sheet = Image.new("RGBA", (len(STATES) * 110, 90), (32, 32, 32, 255))
     sheet.paste((243, 243, 243, 255), (0, 45, sheet.width, 90))
-    for i, state in enumerate(("on", "off", "error")):
+    for i, state in enumerate(STATES):
         for row, light in ((0, False), (45, True)):
             x = i * 110 + 6
             for s in (16, 24, 32):

@@ -63,6 +63,9 @@ def parse(entries: list) -> list[Target]:
         if unknown:
             raise ValueError(f"unknown target field(s): {sorted(unknown)}")
         name, exe, dirs = entry["name"], entry["exe"], entry["dirs"]
+        enabled = entry.get("enabled", True)
+        if type(enabled) is not bool:
+            raise ValueError(f"target {name}: enabled must be a JSON boolean (true or false)")
         if not name or not exe.lower().endswith(".exe") or "\\" in exe or "/" in exe:
             raise ValueError(f"bad target name/exe: {entry!r}")
         if not dirs or not all(isinstance(d, str) and d for d in dirs):
@@ -72,7 +75,7 @@ def parse(entries: list) -> list[Target]:
             if not prefix.endswith(("\\", "_")) or len(prefix) < 12 or not os.path.isabs(prefix):
                 raise ValueError(f"target {name}: prefix {prefix!r} must be an absolute path ending in \\ or _")
         out.append(Target(name=name, exe=exe.lower(), dirs=prefixes, module=entry.get("module", "").lower(),
-                          enabled=bool(entry.get("enabled", True))))
+                          enabled=enabled))
     if len({t.name for t in out}) != len(out):
         raise ValueError("duplicate target names")
     return out
