@@ -7,7 +7,7 @@ $exe=Join-Path $root dwmgamma.exe
 Start-Transcript -Path (Join-Path $PSScriptRoot live-restart-results.txt) -Force
 try {
     $probe=@(& $exe probe); $probe
-    if (($probe -join ' ') -notmatch 'remote=0 .*user_state=5 fullscreen=0 ') {
+    if (($probe -join ' ') -notmatch 'desktop unlocked=1 default_input=1 .*remote=0 .*user_state=5 fullscreen=0 ') {
         throw 'Unsafe session/user/fullscreen state; test deferred (no DWM action).'
     }
     $pre=@(& $exe status); $pre

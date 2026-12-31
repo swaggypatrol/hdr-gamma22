@@ -32,6 +32,54 @@ static void test_config(void) {
     assert(json_read(L"parser-case.json",&o)==1 && o.n==2 && !strcmp(o.f[0].value,"x\\y"));
     puts("PASS config bounds, duplicate-key/trailing-data rejection, string escapes");
 }
+static void test_restart_desktop(void) {
+    // Simulate a lock between the initial gate and the final check, including
+    // upgraded installations that retained the old allow_when_locked=true.
+    assert(config_field("allow_when_locked","true",2));
+    assert(!config_field("allow_when_locked","true",1));
+    WTSINFOEXW info={0}; info.Level=1;
+    WTSINFOEX_LEVEL1_W *s=&info.Data.WTSInfoExLevel1;
+    s->SessionId=7; s->SessionState=WTSActive; s->SessionFlags=WTS_SESSIONSTATE_UNLOCK;
+    assert(unlocked_session(&info,sizeof(info),7));
+    assert(!unlocked_session(&info,sizeof(info),8));
+    assert(!unlocked_session(NULL,0,7));
+    assert(!unlocked_session(&info,sizeof(info)-1,7));
+    info.Level=2; assert(!unlocked_session(&info,sizeof(info),7)); info.Level=1;
+    s->SessionState=WTSDisconnected; assert(!unlocked_session(&info,sizeof(info),7));
+    s->SessionState=WTSActive; s->SessionFlags=WTS_SESSIONSTATE_LOCK;
+    assert(!unlocked_session(&info,sizeof(info),7));
+    s->SessionFlags=WTS_SESSIONSTATE_UNKNOWN;
+    assert(!unlocked_session(&info,sizeof(info),7));
+    assert(!restart_user_state(S_OK,QUNS_NOT_PRESENT));
+    assert(!restart_user_state(S_OK,QUNS_BUSY));
+    assert(!restart_user_state(S_OK,QUNS_RUNNING_D3D_FULL_SCREEN));
+    assert(!restart_user_state(E_FAIL,QUNS_ACCEPTS_NOTIFICATIONS));
+    assert(restart_user_state(S_OK,QUNS_ACCEPTS_NOTIFICATIONS));
+    puts("PASS locked, absent, unknown, disconnected and legacy override restart guards");
+}
+static void test_fullscreen_scan(void) {
+    HWND browser=(HWND)(UINT_PTR)1,game=(HWND)(UINT_PTR)2,overlay=(HWND)(UINT_PTR)3;
+    FullscreenScan s={.monitors={{0,0,3840,2160},{-3440,0,0,1440}},.count=2,.foreground=browser};
+    assert(covered_monitor(&s,(RECT){-2420,22,-489,1365})==-1);
+    assert(covered_monitor(&s,(RECT){0,0,3840,2064})==-1); // maximized work area
+    assert(covered_monitor(&s,(RECT){-3440,0,0,1440})==1);
+    assert(covered_monitor(&s,(RECT){-3500,-20,800,1530})==1);
+    int main_screen=covered_monitor(&s,(RECT){0,0,3840,2160});
+    assert(main_screen==0);
+    assert(desktop_class(L"WorkerW") && desktop_class(L"Shell_SecondaryTrayWnd"));
+    assert(!is_overlay(L"game.exe",L"CEF-OSC-WIDGET",WS_EX_TOPMOST|WS_EX_LAYERED));
+    assert(!is_overlay(L"NVIDIA Overlay.exe",L"Other",0));
+    assert(is_overlay(L"hud.exe",L"HUD",WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TOOLWINDOW));
+    record_fullscreen(&s,overlay,0,L"NVIDIA Overlay.exe",L"CEF-OSC-WIDGET",0x8080080,22);
+    assert(!s.reason[0] && s.ignored_overlays==1);
+    record_fullscreen(&s,game,main_screen,L"game.exe",L"Game",WS_EX_TOPMOST,42);
+    assert(wcsstr(s.reason,L"background_fullscreen exe=game.exe pid=42"));
+    record_fullscreen(&s,overlay,0,L"NVIDIA Overlay.exe",L"CEF-OSC-WIDGET",0x8080080,22);
+    assert(wcsstr(s.reason,L"background_fullscreen") && s.ignored_overlays==2);
+    record_fullscreen(&s,browser,1,L"video.exe",L"Video",0,55);
+    assert(wcsstr(s.reason,L"foreground_fullscreen exe=video.exe") && wcsstr(s.reason,L"-3440,0"));
+    puts("PASS fullscreen: unfocused game, NVIDIA overlay, dual-monitor bounds, foreground priority");
+}
 static void test_states(void) {
     g_plan_ok=1; g_desired=1; g_paused=0; g_pending=0; g_remote=0;
     file_signature(&g_plan_signature);
@@ -494,7 +542,8 @@ static void test_night_light(void) {
 int main(void) {
     init_paths(); assert(SetCurrentDirectoryW(g_root));
     assert(sizeof(ACI2)==36);
-    test_config(); test_states(); test_budget(); test_config_rollback(); test_fail_stop(); test_user_wait();
+    test_config(); test_restart_desktop(); test_fullscreen_scan();
+    test_states(); test_budget(); test_config_rollback(); test_fail_stop(); test_user_wait();
     test_remote_capture(); test_prior_logon_budget(); test_capture_identity(); test_state_publish();
     test_broker_parse(); test_broker_channel();
     test_disk_version(); test_write_report(); test_watchdog(); test_night_light();

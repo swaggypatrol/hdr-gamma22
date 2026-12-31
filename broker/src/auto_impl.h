@@ -3,7 +3,7 @@
 #include <errno.h>
 #include <ctype.h>
 
-#define APP_VERSION_A "0.3.9"          // the one place the version is written
+#define APP_VERSION_A "0.3.11"         // the one place the version is written
 #define APP_VERSION L"" APP_VERSION_A
 #define WM_TRACK (WM_APP + 1)
 static wchar_t g_root[MAX_PATH], g_version[80] = L"unknown", g_sha[65] = L"unknown";
@@ -193,7 +193,7 @@ static int load_whitelist(const wchar_t *path) {
 
 typedef struct {
     double gamma, brightness;
-    int restore, allow_when_locked;
+    int restore;
     int refresh_wallpaper, restart_searchhost, restart_nvidia_overlay;
     int startup_delay_s, debounce_hdr_s, debounce_topology_s, debounce_sdr_s;
     int max_kills_per_window, kill_window_min, hold_min, poll_hdr_s, heartbeat_s;
@@ -209,8 +209,10 @@ static int config_field(const char *key, const char *v, int kind) {
     if (!strcmp(key,"dll_override") || !strcmp(key,"whitelist_file")) {
         return kind == 1 && wide_utf8(!strcmp(key,"dll_override") ? cfg.dll_override : cfg.whitelist_file,MAX_PATH,v);
     }
+    // Existing installations keep config.json on upgrade. Never honor a legacy override.
+    if (!strcmp(key,"allow_when_locked"))
+        return kind==2 && (!strcmp(v,"true") || !strcmp(v,"false"));
     struct { const char *key; int *value; } flags[] = {
-        {"allow_when_locked",&cfg.allow_when_locked},
         {"refresh_wallpaper",&cfg.refresh_wallpaper},
         {"restart_searchhost",&cfg.restart_searchhost},
         {"restart_nvidia_overlay",&cfg.restart_nvidia_overlay},
@@ -244,7 +246,7 @@ static int config_field(const char *key, const char *v, int kind) {
 }
 static void config_defaults(void) {
     memset(&cfg,0,sizeof(cfg));
-    cfg.gamma=2.2; cfg.brightness=1; cfg.allow_when_locked=1;
+    cfg.gamma=2.2; cfg.brightness=1;
     cfg.refresh_wallpaper=cfg.restart_searchhost=cfg.restart_nvidia_overlay=1;
     cfg.startup_delay_s=10; cfg.debounce_hdr_s=5; cfg.debounce_topology_s=10; cfg.debounce_sdr_s=20;
     cfg.max_kills_per_window=3; cfg.kill_window_min=10; cfg.hold_min=30; cfg.poll_hdr_s=2; cfg.heartbeat_s=60;
@@ -705,27 +707,49 @@ static int defer(const wchar_t *reason) {
     if (wcscmp(g_deferred,reason)) { LOG(L"deferred: %ls\n",reason); wcscpy_s(g_deferred,128,reason); }
     return 0;
 }
-/**
- * Why a DWM restart has to wait for the foreground window, or NULL when it does not.
- * It waits when that window's client area covers its whole monitor (borderless full screen
- * included) and, failing closed, when there is no foreground window or its geometry cannot
- * be read. The three cases get different texts. The desktop and the taskbar never block.
- * @param reason - buffer the returned text may be written to (128 chars).
- */
-static const wchar_t *foreground_blocks(wchar_t *reason) {
-    HWND w=GetForegroundWindow(); if (!w) return L"no_foreground_window";
-    wchar_t cls[80]={0}; GetClassNameW(w,cls,80);
-    if (!wcscmp(cls,L"Progman") || !wcscmp(cls,L"WorkerW") || !wcscmp(cls,L"Shell_TrayWnd")) return NULL;
-    RECT client; MONITORINFO mi={sizeof(mi)}; POINT a={0,0},b={0,0};
-    int known=GetClientRect(w,&client) && GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&mi);
-    if (known) {
-        a.x=client.left; a.y=client.top; b.x=client.right; b.y=client.bottom;
-        known=ClientToScreen(w,&a) && ClientToScreen(w,&b);
-    }
-    if (known && !(a.x<=mi.rcMonitor.left && a.y<=mi.rcMonitor.top &&
-                   b.x>=mi.rcMonitor.right && b.y>=mi.rcMonitor.bottom)) return NULL;
-    swprintf(reason,128,L"%ls class=%ls",known?L"foreground_fullscreen":L"foreground_unreadable",cls);
-    return reason;
+#include "fullscreen.h"
+static int unlocked_session(const WTSINFOEXW *info, DWORD bytes, DWORD session) {
+    if (!info || bytes<sizeof(*info) || info->Level!=1) return 0;
+    const WTSINFOEX_LEVEL1_W *s=&info->Data.WTSInfoExLevel1;
+    return s->SessionId==session && s->SessionState==WTSActive &&
+           s->SessionFlags==WTS_SESSIONSTATE_UNLOCK;
+}
+static int console_unlocked(void) {
+    WTSINFOEXW *info=NULL; DWORD bytes=0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,g_session,WTSSessionInfoEx,
+                                      (LPWSTR *)&info,&bytes)) return 0;
+    int ok=unlocked_session(info,bytes,g_session);
+    if (info) WTSFreeMemory(info);
+    return ok;
+}
+static int default_input_desktop(void) {
+    HDESK input=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS);
+    if (!input) return 0;
+    wchar_t name[256]; DWORD bytes;
+    int ok=GetUserObjectInformationW(input,UOI_NAME,name,sizeof(name),&bytes) &&
+           !_wcsicmp(name,L"Default");
+    CloseDesktop(input);
+    return ok;
+}
+static int restart_user_state(HRESULT hr, QUERY_USER_NOTIFICATION_STATE state) {
+    if (hr!=S_OK) return defer(L"user_state_query_failed");
+    if (state==QUNS_ACCEPTS_NOTIFICATIONS) return 1;
+    wchar_t reason[80]; swprintf(reason,80,L"user_state=%d",state);
+    return defer(reason);
+}
+// Re-read Windows state even when a lock notification is still in our message queue.
+static int desktop_ready(void) {
+    if (session_remote()) return defer(L"remote_session");
+    if (!console_unlocked()) return defer(L"session_locked_or_unknown");
+    FullscreenScan scan;
+    const wchar_t *blocker=fullscreen_blocker(&scan);
+    if (blocker) return defer(blocker);
+    QUERY_USER_NOTIFICATION_STATE state=0;
+    HRESULT hr=SHQueryUserNotificationState(&state);
+    if (!restart_user_state(hr,state)) return 0;
+    if (!console_unlocked()) return defer(L"session_locked_or_unknown");
+    if (!default_input_desktop()) return defer(L"input_desktop_unavailable");
+    return 1;
 }
 static int kill_gate(void) {
     ULONGLONG now=GetTickCount64();
@@ -756,14 +780,7 @@ static int kill_gate(void) {
     HDRInfo h=hdr_query();
     if (!h.paths || h.available!=h.paths || h.state<0) return defer(L"display_unavailable");
     if (h.state!=g_hdr.state || h.mode!=g_hdr.mode) return defer(L"display_changed");
-    QUERY_USER_NOTIFICATION_STATE quns;
-    HRESULT hr=SHQueryUserNotificationState(&quns);
-    if (FAILED(hr)) return defer(L"user_state_query_failed");
-    if (quns!=QUNS_ACCEPTS_NOTIFICATIONS && !(cfg.allow_when_locked && quns==QUNS_NOT_PRESENT)) {
-        wchar_t reason[80]; swprintf(reason,80,L"user_state=%d",quns); return defer(reason);
-    }
-    wchar_t fg_reason[128]; const wchar_t *fg=quns!=QUNS_NOT_PRESENT ? foreground_blocks(fg_reason) : NULL;
-    if (fg) return defer(fg);
+    if (!desktop_ready()) return 0;
     // Recheck live identity and live plan immediately before granting destructive action.
     AcquireSRWLockExclusive(&g_plan_lock); inspect(); ReleaseSRWLockExclusive(&g_plan_lock);
     if (g_pending || g_actual==ACT_UNREADABLE) return defer(L"identity_or_readability");
@@ -925,6 +942,7 @@ static int restart_original(void) {
     HANDLE h=old?OpenProcess(PROCESS_TERMINATE|SYNCHRONIZE,FALSE,old):NULL;
     if (!h) return 0;
     LOG(L"restarting DWM for original shaders (screen will blink)...\n");
+    if (!desktop_ready()) { CloseHandle(h); return RESTART_DEFERRED; }
     int ok=TerminateProcess(h,0) && WaitForSingleObject(h,5000)==WAIT_OBJECT_0;
     CloseHandle(h);
     if (!ok) return 0;
@@ -941,11 +959,16 @@ static void do_action(int patch) {
         if ((patch && g_actual==ACT_PATCHED) || (!patch && g_actual==ACT_ORIGINAL)) g_user_request=0;
         ReleaseSRWLockExclusive(&g_plan_lock); set_capture(); return;
     }
-    g_user_request=0; // this attempt answers the request, whatever its outcome
     // A kill attempt consumes its slot BEFORE touching DWM, survives process/task restart.
     if (!budget_record_kill()) { ReleaseSRWLockExclusive(&g_plan_lock); set_capture(); return; }
     DWORD np=0;
     int ok=patch?restart_and_patch(g_plan,&np):restart_original();
+    if (ok==RESTART_DEFERRED) {
+        // No termination, shell refresh, failure count or lost manual request.
+        --g_kill_n; budget_save();
+        ReleaseSRWLockExclusive(&g_plan_lock); set_capture(); return;
+    }
+    g_user_request=0;
     InterlockedExchange(&g_rebind,1);
     ReleaseSRWLockExclusive(&g_plan_lock);
     wcscpy_s(g_last_action,80,patch?L"restart_patch":L"restart_original"); stamp(g_action_time,40);
@@ -1524,11 +1547,12 @@ static int auto_entry(int argc,wchar_t **argv) {
     if (!wcscmp(cmd,L"probe")) {
         HDRInfo h=hdr_query(); QUERY_USER_NOTIFICATION_STATE q=0;
         HRESULT hr=SHQueryUserNotificationState(&q);
-        wchar_t fg_reason[128]; const wchar_t *fg=foreground_blocks(fg_reason);
-        // fullscreen=1 means the foreground window would make a restart wait; foreground says why.
-        LOG(L"probe session=%lu console=%lu remote=%d elevated=%d hdr_state=%ls active_color_mode=%d paths=%d available=%d user_state=%d fullscreen=%d hr=0x%08lx foreground=%ls\n",
+        FullscreenScan scan; const wchar_t *blocker=fullscreen_blocker(&scan);
+        LOG(L"desktop unlocked=%d default_input=%d\n",console_unlocked(),default_input_desktop());
+        // Preserve the conservative fullscreen=1 value for uncertain scans, too.
+        LOG(L"probe session=%lu console=%lu remote=%d elevated=%d hdr_state=%ls active_color_mode=%d paths=%d available=%d user_state=%d fullscreen=%d hr=0x%08lx ignored_overlays=%u blocker=%ls\n",
             g_session,WTSGetActiveConsoleSessionId(),session_remote(),elevated(),
-            h.state==1?L"ON":h.state==0?L"OFF":L"UNKNOWN",h.mode,h.paths,h.available,q,fg!=NULL,(DWORD)hr,fg?fg:L"clear");
+            h.state==1?L"ON":h.state==0?L"OFF":L"UNKNOWN",h.mode,h.paths,h.available,q,blocker!=NULL,(DWORD)hr,scan.ignored_overlays,blocker?blocker:L"clear");
         return 0;
     }
     if (!enable_debug_privilege()) return 1;

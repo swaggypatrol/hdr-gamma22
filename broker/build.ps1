@@ -5,7 +5,7 @@ $clang = 'C:\Program Files\LLVM\bin\clang.exe'
 if (!(Test-Path $clang)) { throw "Missing compiler: $clang" }
 $common = @('-O2','-std=c11','-Wall','-Wextra','-Wno-missing-field-initializers',
     '-D_CRT_SECURE_NO_WARNINGS','src\dwmgamma.c','src\DXBCChecksum.c',
-    '-lwtsapi32','-lwinmm','-luser32','-ladvapi32','-lshell32','-lole32','-lbcrypt','-lversion',
+    '-lwtsapi32','-lwinmm','-luser32','-ladvapi32','-lshell32','-lole32','-lbcrypt','-lversion','-ldwmapi',
     '-Xlinker','/MANIFEST:EMBED','-Xlinker','/MANIFESTINPUT:src\app.manifest')
 
 # Compile first into distinct files. A compiler error must not stop the working broker.

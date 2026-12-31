@@ -12,7 +12,7 @@
   "poll_hdr_s": 2,
   "heartbeat_s": 60,
   "whitelist_file": "",
-  "allow_when_locked": true,
+  "allow_when_locked": false,
   "refresh_wallpaper": true,
   "restart_searchhost": true,
   "restart_nvidia_overlay": true,

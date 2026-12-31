@@ -467,6 +467,9 @@ static int patch_new_dwm_inner(const Plan *pl, DWORD old_pid, BYTE *base_hint, D
     return result;
 }
 
+// A late desktop change cancels the attempt without counting as a failed restart.
+enum { RESTART_DEFERRED = -1 };
+static int desktop_ready(void);
 static int restart_and_patch(const Plan *pl, DWORD *pid_out) {
     DWORD pid = find_dwm(0);
     if (!pid) { LOGE(L"dwm.exe not found in console session\n"); return 0; }
@@ -475,6 +478,7 @@ static int restart_and_patch(const Plan *pl, DWORD *pid_out) {
     HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
     if (!h) { LOGE(L"cannot open dwm.exe (%lu). Run as administrator.\n", GetLastError()); return 0; }
     LOG(L"restarting DWM (screen will blink)...\n");
+    if (!desktop_ready()) { CloseHandle(h); return RESTART_DEFERRED; }
     if (!TerminateProcess(h, 0) || WaitForSingleObject(h, 5000) != WAIT_OBJECT_0) {
         LOGE(L"DWM termination failed or timed out\n"); CloseHandle(h); return 0;
     }
