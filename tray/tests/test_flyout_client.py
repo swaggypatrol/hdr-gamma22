@@ -82,9 +82,9 @@ class MenuHost(unittest.TestCase):
         self.addCleanup(self.host.close)
 
     def open(self, reply, action="off"):
-        commands = [flyout_client.MenuCommand(6, "关闭桌面修正", "\uE7F4",
-                                            hint="屏幕会闪一下", separator_before=True)]
-        self.host.open(123, "on", "开", [reply], commands, action, self.grant)
+        commands = [flyout_client.MenuCommand(6, "Disable desktop correction", "\uE7F4",
+                                            hint="The screen will blink", separator_before=True)]
+        self.host.open(123, "on", "On", [reply], commands, action, self.grant)
 
     def choice(self):
         self.assertTrue(self.notified.wait(3), "the worker did not notify the tray")
@@ -120,9 +120,9 @@ class MenuHost(unittest.TestCase):
         self.assertEqual([r["menu"]["lines"] for r in requests], [["6"], ["0"]])
         self.assertEqual([r["op"] for r in requests], ["open", "open"])
         self.assertNotEqual(requests[0]["requestId"], requests[1]["requestId"])
-        self.assertEqual(requests[0]["menu"]["status"], "开")
+        self.assertEqual(requests[0]["menu"]["status"], "On")
         self.assertEqual(requests[0]["menu"]["commands"], [{
-            "id": 6, "label": "关闭桌面修正", "icon": "\uE7F4", "hint": "屏幕会闪一下", "separatorBefore": True,
+            "id": 6, "label": "Disable desktop correction", "icon": "\uE7F4", "hint": "The screen will blink", "separatorBefore": True,
         }])
 
     def test_shown_stays_open_without_timeout_and_second_click_dismisses(self):

@@ -1,5 +1,5 @@
 ﻿# Shared by setup.ps1 and uninstall-app.ps1 (the double-click installer and uninstaller).
-# Messages are bilingual: Chinese first, English below it.
+# Setup and uninstall share the same prompts.
 
 $AppName  = 'HDR Gamma 2.2'
 $AppId    = 'hdr-gamma22'
@@ -8,22 +8,21 @@ $StartMenuDir = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Program
 $BrokerTask = 'dwmgamma-auto'
 $TrayTask   = 'hdr-gamma22-tray'
 
-function Say([string]$zh, [string]$en = '', [ConsoleColor]$Color = [ConsoleColor]::Gray) {
-    Write-Host $zh -ForegroundColor $Color
-    if ($en) { Write-Host "  $en" -ForegroundColor DarkGray }
+function Say([string]$message, [ConsoleColor]$Color = [ConsoleColor]::Gray) {
+    Write-Host $message -ForegroundColor $Color
 }
 
 function Stop-Here([int]$Code) {
     Write-Host ''
-    Read-Host '按回车关闭 / Press Enter to close' | Out-Null
+    Read-Host 'Press Enter to close' | Out-Null
     exit $Code
 }
 
-function Confirm-Step([string]$zh, [string]$en) {
+function Confirm-Step([string]$message) {
     Write-Host ''
-    Say $zh $en Yellow
-    $answer = Read-Host '继续吗？/ Continue? [Y/n]'
-    return ($answer -eq '' -or $answer -match '^(y|yes|是|好)$')
+    Say $message Yellow
+    $answer = Read-Host 'Continue? [Y/n]'
+    return ($answer -eq '' -or $answer -match '^(y|yes)$')
 }
 
 # Re-run this script elevated when it is not. Returns only in the elevated copy.
@@ -34,7 +33,7 @@ function Request-Elevation([string]$ScriptPath) {
         Start-Process powershell.exe -Verb RunAs -ArgumentList @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ScriptPath`"")
     } catch {
-        Say '没有拿到管理员权限，已取消。' 'Administrator rights were not granted; cancelled.' Red
+        Say 'Administrator rights were not granted; cancelled.' Red
         Stop-Here 1
     }
     exit 0
@@ -50,8 +49,7 @@ function Assert-SameUserAsDesktop {
     $owner = (Invoke-CimMethod -InputObject $shell -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if ($owner -and $owner -ne $me) {
-        Say '当前登录的账户不是管理员。请用管理员账户登录 Windows 后再运行。' `
-            'The signed-in account is not an administrator. Sign in with an administrator account and run this again.' Red
+        Say 'The signed-in account is not an administrator. Sign in with an administrator account and run this again.' Red
         Stop-Here 1
     }
 }

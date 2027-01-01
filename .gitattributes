@@ -1,5 +1,5 @@
 # Batch files misbehave with LF line endings.
 *.cmd text eol=crlf
-# Installer scripts carry Chinese text: UTF-8 with BOM and CRLF, as Windows PowerShell 5.1 expects.
+# Installer scripts use Unicode: UTF-8 with BOM and CRLF, as Windows PowerShell 5.1 expects.
 installer/*.ps1 -text
 installer/*.txt -text

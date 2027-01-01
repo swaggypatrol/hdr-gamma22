@@ -553,7 +553,7 @@ static void usage(void) {
 int wmain(int argc, wchar_t **argv) {
 #ifndef AUTO_GUI
     // Wide output as UTF-8: the CRT's default "C" locale stops fputws at the first
-    // non-ASCII character, truncating every Chinese message on the console.
+    // non-ASCII character, truncating localized messages on the console.
     _setmode(_fileno(stdout), _O_U8TEXT);
     SetConsoleOutputCP(CP_UTF8);
 #endif

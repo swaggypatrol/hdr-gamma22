@@ -36,8 +36,8 @@ def _startup_failure(error: BaseException) -> None:
     except OSError:
         pass  # a locked log must not hide a startup error
     ctypes.windll.user32.MessageBoxW(
-        None, f"Gamma 2.2 修正未能启动：\n{type(error).__name__}: {error}\n\n"
-              f"依赖见 requirements.txt，详情见 edge-gamma22.log。", "edge-gamma22", 0x30)
+        None, f"HDR Gamma 2.2 could not start:\n{type(error).__name__}: {error}\n\n"
+              f"Check requirements.txt and edge-gamma22.log for details.", "edge-gamma22", 0x30)
 
 
 try:
@@ -119,10 +119,10 @@ def load_settings() -> dict:
     except FileNotFoundError:
         return {"enabled": True}
     except ValueError as error:
-        raise ValueError("settings.json 不是有效的 JSON") from error
+        raise ValueError("Invalid JSON in settings.json") from error
     # A damaged existing file must not silently turn a previously disabled fix on.
     if not isinstance(settings, dict) or type(settings.get("enabled", True)) is not bool:
-        raise ValueError("settings.json 必须是 JSON 对象，enabled 必须是布尔值")
+        raise ValueError("settings.json must be an object with a boolean enabled field")
     return settings
 
 
@@ -142,7 +142,7 @@ def format_tip(lines: list[str], limit: int = 127) -> str:
         return text
     head = lines[:2]
     rest = lines[2:]
-    urgent = [l for l in rest if any(k in l for k in ("不支持", "失败", "出错"))]
+    urgent = [l for l in rest if any(k in l for k in ("unsupported", "failed", "error"))]
     normal = [l for l in rest if l not in urgent]
     kept = []
     for line in head + urgent + normal:
@@ -175,7 +175,7 @@ class Tray:
         self.rescan = False
         self.worker_error = ""          # what stopped the worker's latest round; "" when it ran through
         # The desktop half lives in the privileged broker; this is our last view of it.
-        self.dwm = ("pending", "正在连接后台…")
+        self.dwm = ("pending", "Connecting to desktop broker…")
         self.pending_dwm: str | None = None    # "on" | "off" | "start", carried out by the worker
         self.next_dwm_poll = 0.0
         self.dwm_misses = 0
@@ -231,44 +231,44 @@ class Tray:
         apps_error = bool(worker_error or settings_error) or any(not ok for _l, _r, ok, _t in st.values())
         level, dwm_text = self.dwm
         if level == "down" and time.monotonic() - self.started < BROKER_GRACE_S:
-            level, dwm_text = "pending", "正在等待后台启动…"
+            level, dwm_text = "pending", "Waiting for desktop broker…"
         restoring = not apps_on and not a.idle
         if apps_error or level in ("error", "down"):
-            state, word = "error", "需要处理"
+            state, word = "error", "Needs attention"
         elif restoring:
-            state, word = "pending", "还原中"
+            state, word = "pending", "Restoring"
         elif level == "pending":
-            state, word = "pending", "桌面等待中"
+            state, word = "pending", "Desktop pending"
         elif not apps_on or level == "off":
-            state, word = "off", "已关闭" if not apps_on and level == "off" else "部分关闭"
+            state, word = "off", "Off" if not apps_on and level == "off" else "Partly off"
         else:
-            state, word = "on", "开"
-        lines = [f"桌面：{dwm_text}"]
-        done = "已修正" if a.enable else "已还原"
+            state, word = "on", "On"
+        lines = [f"Desktop: {dwm_text}"]
+        done = "Corrected" if a.enable else "Restored"
         running = 0
-        for label in versions:  # one line per running app: "Edge 157.0.1: 浏览器 1 · GPU 1 已修正"
+        for label in versions:  # one line per running app: "Edge 157.0.1: Browser 1 · GPU 1 Corrected"
             browsers = sum(1 for l, r, ok, _ in st.values() if l == label and r == "browser" and ok)
             gpus = sum(1 for l, r, ok, _ in st.values() if l == label and r == "gpu" and ok)
             if browsers or gpus:
                 running += 1
-                lines.append(f"{label}：浏览器 {browsers} · GPU {gpus} {done}")
+                lines.append(f"{label}: Browser {browsers} · GPU {gpus} {done}")
         if restoring:
-            lines.append("应用：正在还原…")
+            lines.append("Apps: Restoring…")
         elif not running and not st:
-            lines.append("应用：已关闭" if not apps_on else "应用：没有目标应用在运行")
+            lines.append("Apps: Off" if not apps_on else "Apps: No supported apps running")
         live_unsupported = {l for l, _r, ok, t in st.values() if not ok and t == "unsupported"}
         for label, err in unsupported.items():
             if label in live_unsupported:
-                lines.append(f"{label} 不支持: {err[:60]}")
+                lines.append(f"{label} unsupported: {err[:60]}")
         for pid, (label, role, ok, text) in st.items():
             if not ok:
                 if text == "unsupported" and label in unsupported:
                     continue
-                lines.append(f"{label} PID {pid} ({role}) 失败: {text[:50]}")
+                lines.append(f"{label} PID {pid} ({role}) failed: {text[:50]}")
         if worker_error:
-            lines.append(f"托盘工作线程出错: {worker_error[:60]}")
+            lines.append(f"Tray worker error: {worker_error[:60]}")
         if settings_error:
-            lines.append(f"设置保存失败: {settings_error[:60]}")
+            lines.append(f"Save failed: {settings_error[:60]}")
         return state, word, lines
 
     def notify(self, action: int) -> None:
@@ -283,7 +283,7 @@ class Tray:
         nid = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), hWnd=self.hwnd, uID=1,
                               uFlags=NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage=WM_TRAY,
                               hIcon=self.icons[state])
-        nid.szTip = format_tip([f"HDR Gamma 2.2：{word}", *lines])
+        nid.szTip = format_tip([f"HDR Gamma 2.2: {word}", *lines])
         action = NIM_ADD if action == NIM_ADD or not self.icon_added else NIM_MODIFY
         added = shell32.Shell_NotifyIconW(action, ctypes.byref(nid))
         if not added and action == NIM_MODIFY:
@@ -304,17 +304,17 @@ class Tray:
         # never the casual left click.
         level = self.dwm[0]
         dwm_action, dwm_label, dwm_hint = {
-            "down": ("start", "启动桌面后台", None),
-            "off": ("on", "开启桌面修正", "屏幕会闪一下"),
-            "error": ("on", "重新开启桌面修正", "屏幕可能闪一下"),
-        }.get(level, ("off", "关闭桌面修正", "屏幕会闪一下"))
+            "down": ("start", "Start desktop broker", None),
+            "off": ("on", "Enable desktop correction", "The screen will blink"),
+            "error": ("on", "Retry desktop correction", "The screen may blink"),
+        }.get(level, ("off", "Disable desktop correction", "The screen will blink"))
         commands = [
-            MenuCommand(ID_TOGGLE, "关闭应用修正" if apps_on else "开启应用修正", "\uECAA", separator_before=True),
+            MenuCommand(ID_TOGGLE, "Disable app correction" if apps_on else "Enable app correction", "\uECAA", separator_before=True),
             MenuCommand(ID_DWM, dwm_label, "\uE7F4", hint=dwm_hint),
-            MenuCommand(ID_RESCAN, "重新应用到所有目标进程" if apps_on else "重新检查并还原应用", "\uE72C"),
-            MenuCommand(ID_LOG, "打开应用日志", "\uE8A5", separator_before=True),
-            MenuCommand(ID_DWM_LOG, "打开桌面日志", "\uE8A5"),
-            MenuCommand(ID_EXIT, "退出托盘", "\uE8BB", hint="下次登录时启动，桌面后台继续运行", separator_before=True),
+            MenuCommand(ID_RESCAN, "Reapply to all target apps" if apps_on else "Check and restore apps", "\uE72C"),
+            MenuCommand(ID_LOG, "Open app log", "\uE8A5", separator_before=True),
+            MenuCommand(ID_DWM_LOG, "Open desktop log", "\uE8A5"),
+            MenuCommand(ID_EXIT, "Exit tray", "\uE8BB", hint="Returns at sign-in. The desktop broker keeps running.", separator_before=True),
         ]
         return commands, dwm_action
 

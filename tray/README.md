@@ -1,124 +1,59 @@
-# tray（原 edge-gamma22）
+# Tray and app correction
 
-[hdr-gamma22](../README.md) 的前端，以管理员权限运行（否则打不开以管理员身份启动的应用）。一个托盘图标，做两件事：
+The tray displays desktop status, controls the desktop broker over a local pipe, and corrects supported Chromium applications. The WPF menu runs as a separate process. You can turn app correction off while keeping desktop correction on.
 
-- **broker 的控制台**：通过命名管道查询桌面修正的状态、发开关指令（`broker.py`）。
-- **应用代理**：让基于 Chromium 的应用在 HDR 开启时用纯 gamma 2.2 渲染 SDR 内容，和桌面保持一致。
-  最初只支持 Edge，文件名因此带着 `edge`。
+## Components
 
-补丁只存在于各应用的进程内存里，不修改磁盘上的任何文件。日常使用见[使用手册](../docs/使用手册.md)，
-整体结构见[架构](../docs/架构.md)。本文是这一半的技术参考。
-
-## 文件
-
-| 文件 | 作用 |
+| File | Role |
 |---|---|
-| `watch.pyw` | 登录任务入口，等待托盘退出，遇到失败时有限重试 |
-| `tray.py` | 托盘图标、菜单、工作线程 |
-| `flyout_anchor.py`、`flyout_client.py` | 定位 γ 图标，将本次状态发送给已预热的菜单进程，接收打开确认、所选命令及处理收起请求 |
-| `flyout\` | .NET 10 WPF 的 Windows 11 Fluent 菜单。菜单进程随托盘启动和退出；每次点击创建一个窗口。源码安装由 `install.ps1` 离线编译，发布包内附自包含预编译成品 |
-| `agent.py` | 应用代理：找进程、挂起、校验、写入、恢复；也可单独运行 |
-| `resolve.py` | 定位器：只读地分析一个 Chromium 文件，得出补丁方案 |
-| `targets.py`、`targets.json` | 目标应用清单及其匹配规则 |
-| `broker.py` | broker 的管道客户端，以及对其状态的判读 |
-| `icons.py` | 运行时按任务栏主题读取 `assets\` 里的预生成图标；开发期可直接运行它重绘 `.ico`（需安装 `pillow`） |
-| `tools\check_gpu.py` | 只读：把运行中进程的补丁位置读回来与方案比对 |
-| `tests\test_units.py` | 单元测试，不打开任何进程 |
-| `tests\test_install.ps1` | 安装及回滚事务测试，用模拟任务与临时文件 |
+| `watch.pyw` | Sign-in entry point and tray crash recovery |
+| `tray.py` | Notification icon, user commands, settings, worker and status text |
+| `broker.py` | Pipe client, broker startup and status descriptions |
+| `targets.py`, `targets.json` | Explicit rules, exclusions and packaged Electron discovery |
+| `agent.py` | Coordinates app processes, retries and restoration |
+| `resolve.py` | Offline compatibility analysis and versioned plans |
+| `flyout_client.py`, `flyout_anchor.py` | Menu messages, placement and timeout handling |
+| `flyout/` | Windows 11 Fluent menu and motion |
+| `icons.py`, `assets/` | Icon generation and static light/dark assets |
+| `task-functions.ps1` | Graceful maintenance and installation rollback |
 
-## 目标应用
+## App selection
 
-| 目标 | Chromium 所在文件 | 状态 |
-|---|---|---|
-| Edge | `msedge.dll` | 自 2026-10-24 日常使用 |
-| DeepSeek Harness | 主程序本身（Electron 44） | 已实机运行 |
-| Codex（商店应用 `OpenAI.Codex`） | `chrome.dll` | 已实机运行，用户确认颜色一致、不闪烁（浏览器侧的补丁到 2026-11-21 才完整生效，当天用户再次确认） |
-| Chrome | `chrome.dll` | 本机未安装，从未运行 |
-| Claude 桌面版 | 主程序本身 | 2026-12-11 日志确认主进程和 GPU 进程处理成功，颜色未单独目视确认 |
-| WebView2 | `msedge.dll` | 默认关闭：它被很多程序共用，包括 Windows 搜索 |
+Edge and WebView2 use `msedge.dll`. Chrome and packaged Codex use `chrome.dll`. Claude desktop and DeepSeek Harness carry Chromium in the main executable. WebView2 is disabled by default because Windows Search and other system components share it.
 
-显式配置的进程必须**文件名和完整路径同时匹配**才会被处理。只按名字是不够的：`claude.exe` 也是 Claude Code
-命令行（`%USERPROFILE%\.local\bin\claude.exe`），它不是 Chromium，不能碰。单元测试固定了这一点。
+An explicit rule must match both the executable name and the full installation path prefix. A desktop application can share a filename with an unrelated command-line tool. In particular, the Claude Code CLI is outside the Claude desktop prefixes.
 
-开启 `auto_electron` 后，托盘对清单外的文件名检查当前会话的同路径父子进程。应用须位于本地固定磁盘，
-带有 `resources/app.asar` 或 `resources/app/package.json` 及 Chromium 资源，并运行 GPU 或渲染子进程。
-渲染进程只用于确认主进程。自动识别结果只在内存中保留，关闭托盘不会改写清单。
-配置和排除方法见[维护手册](../docs/维护手册.md#增加或停用一个应用)。
+When `auto_electron` is enabled, the tray checks unlisted names for a same-path process family in this session on a fixed local disk. It looks for packaged app resources, Chromium assets and a GPU or renderer child. A renderer helps identify the parent but is not a correction target. Discovery stays in memory. Explicit names are reserved even when the rule is disabled. See [App selection](../docs/maintenance.md#app-selection) to add an entry or opt out.
 
-## 改了什么，怎么找到的
+## Rendering
 
-| 进程 | 改动 | 位置如何确定 |
-|---|---|---|
-| GPU 进程 | 每一处构造 Skia sRGB 色彩空间的地方，改为读取 gamma 2.2 的传递函数常量；堆里已经建好的 sRGB `SkColorSpace` 对象也一并改写 | 从 skcms 的浮点常量出发（数值由 sRGB 规范决定，与编译无关），找到对它的 rel32 引用，再用 capstone 反汇编确认形状 |
-| 浏览器主进程 | 对 `gfx::DisplayColorSpaces::SetOutputColorSpaceAndFormat` 的每个调用都先经过一小段跳板：当调用设置的是 HDR 用途时，对 sRGB 用途重复一次，使 SDR 内容也走 scRGB F16 输出路径。然后发 `WM_DISPLAYCHANGE` 让应用重新计算 | 按语义特征识别；函数被编译器拆成几段时，把各段合起来看。特征不唯一就放弃，不猜。每一处调用都要能确认是一条指令，有一处确认不了也放弃 |
+The browser process defines display color spaces. For supported HDR configurations the correction also selects the HDR output format for ordinary SDR content. It requests a display refresh so open windows can recompute their output. This can reduce mode changes when HDR content enters or leaves the viewport. The GPU side adjusts Skia’s sRGB transfer function and existing compatible color-space objects. A shared GPU process can serve windows on more than one monitor.
 
-GPU 侧识别两种编译形状：
+The resolver recognizes both a shared constant reference and an inlined construction. It also accounts for split browser functions. Ambiguous or unsupported input is reported instead of guessing. Cached plans depend on the module hash and resolver version.
 
-- **`lea`**：把常量地址作为参数传给工厂函数，结果存入单例。Edge 和 Electron 是这种。
-- **`copy`**：构造函数被内联，28 字节的传递函数用两次重叠的 16 字节拷贝写进新对象，紧接着拷贝 sRGB 色域。
-  Chrome 式的官方构建是这种（Codex 的 `chrome.dll` 有 45 处）。两次拷贝必须落在同一对象里相距 12 字节，
-  中间不能有跳转，并且后面确实跟着 sRGB 色域，三者缺一就不认。
+## Reliability
 
-对该常量的其他引用（比较“这是不是 sRGB”、拷给别的用途）不处理，Edge 里有 32 处、Codex 里有 30 处。
+- Check expected values before writing. Treat unreadable regions as incomplete work and retry transient failures. Exiting targets do not count as patch failures. A full manual rescan checks existing objects again.
+- Save a temporary recovery record while an app is suspended. At startup, recover outstanding work before processing new targets. Normal exit waits for the worker. The watcher retries abnormal exits up to three times, five seconds apart.
+- When turning correction off, finish restoring the initial batch before going idle. Keep retrying outstanding work without adding newly opened apps to an old batch. Manual checks and enabling correction wake the worker. Uninstall requires strict restoration.
+- Keep the latest requested setting during rapid clicks. Report a failed settings save and retry it. Reject malformed settings rather than silently enabling a disabled feature.
+- Limit OpenBLAS to one thread during NumPy import, then restore the previous environment. Load prebuilt icons without a runtime Pillow dependency.
+- Preserve urgent errors in the 127-UTF-16-unit tooltip. Retry icon registration and recover from shell restarts. The menu has a separate acknowledgement timeout. See [Tray menu](../docs/tray-menu.md).
+- The desktop pipe is polled about every two seconds. Short outages during upgrades are tolerated. The UI distinguishes corrected, pending, off, error and unreachable states. An accepted command may still be waiting for the broker.
 
-只要有一项不能确定，整个文件就不打补丁，日志记 `UNSUPPORTED`。方案按文件 SHA-256 缓存在
-`cache\plans\`；一个新版本第一次出现时采用 2 MiB 分块单遍扫描，约 2 到 3 秒（Edge 158 实测
-2.29 秒，峰值工作集 551 MB；旧版全量展开需 4.12 秒、峰值工作集 5,288 MB）。
+## Developer commands
 
-只处理浏览器主进程和 GPU 进程。目标路径已匹配、但一直读不到命令行时，托盘在等待满 60 轮后列出 PID 和“无法确认进程角色”。点“重新应用到所有目标进程”会从头计数。
-Electron 的主程序还会以普通 Node 进程的形式运行辅助任务：它们是应用自身的子进程、命令行里没有
-`--type`，代理会跳过它们。
+Run from this directory using the Python interpreter that has [the dependencies](requirements.txt). Stop the tray normally before using a standalone agent command.
 
-## 稳健性
-
-- **先校验后写入。** 所有位置检查无误才开始写；出现意外字节时进程保持原样。
-- **失败重试。** 3 次，间隔几秒；补丁可以重复执行。处理途中自己退出的进程不算错误。
-  进程里有一块内存读不出来也算失败：其余部分照常处理，但不报告成功。
-- **挂起记录。** 进程在打补丁时被挂起。`suspended.json` 在那一刻记下它；托盘若在中途死掉，
-  下次启动会把它恢复。托盘退出前会等工作线程结束，不会丢下一个挂起的进程。
-- **不做无用功。** 所有位置都已就位的 GPU 进程不再搜索内存，避免把运行已久的进程白白挂起一两秒。
-  为此最后一处位置要等内存里已有的对象改完才写：中途失败或被打断时，总有一处位置和其他位置不一致，
-  之后无论开还是关、由谁来做（重试、托盘重启、重跑卸载），都会看出没做完并重新搜索。用户选择“重新应用”时也做完整搜索。
-- **只搜可能有堆对象的内存。** 已提交、私有、可写的页。显卡驱动映射进来的显存（写合并或不缓存的页）不搜：
-  那里不会有堆对象，读起来慢约 18 倍，驱动还可能随时撤掉映射。
-- **启动失败可见。** `pythonw` 没有控制台，所以缺包或 `targets.json` 有误时写日志并弹窗。
-- **持久开关收敛。** 快速点击不会丢掉最新目标；设置写盘失败时单独显示错误，继续工作并重试保存。损坏或类型无效的已有 `settings.json` 会明确报错，避免把此前关闭的修正静默打开。
-- **关闭后休眠。** 关闭时（包括以关闭状态启动）只还原首轮快照中的目标，保留未完成的重试，完成后停止枚举进程。仍检查挂起记录和桌面状态；开启或手动重查会立即唤醒工作线程。卸载的严格还原不进入休眠。
-- **托盘加载 NumPy 时临时限制 OpenBLAS 为一个线程**，导入后还原环境，不影响系统设置、子进程或独立命令行工具。
-- **托盘图标恢复。** 注册未成功时每轮重试，修改失败时重新注册；提示文字按 Windows 的 127 个 UTF-16 码元限制生成。
-- **菜单响应与恢复。** 窗口显示确认限时 1.5 秒，显示后等待选择不限时。再次点击图标可收起；如果确认或主动收起超时，只清理失联的菜单子进程，下次点击重建。
-- **工作线程出错可见。** 同一个错误只记一行日志，图标变成三角，菜单里显示原因。日志文件写不进去时丢掉那一行，
-  不影响处理。悬停提示超过 Windows 的 127 字符上限时，优先保留头部和故障摘要，避免报错被正常应用列表挤掉；
-  不支持的应用退出后不再残留报错。
-- **异常退出恢复。** 登录任务中的监护进程在托盘非零退出后等 5 秒重试，每次任务运行最多重启 3 次。托盘启动时先处理可能遗留的 `suspended.json`。从菜单正常退出后，监护也会结束。
-- **记录挂起时长。** 每次处理的日志末尾都有 `suspended N ms`，GPU 进程还有搜索了多少内存（`N MB searched`）。
-
-## 命令
-
-```
-pythonw watch.pyw                 登录任务入口，启动并监护托盘
-pythonw tray.py                   单独运行托盘
-pythonw agent.py run              只跑应用代理，不带托盘（与托盘互斥）
-python  agent.py once             对正在运行的目标应用处理一次后退出
-python  agent.py restore          还原正在运行的目标应用（先停掉托盘）
-python  resolve.py <文件>         干跑：显示会改哪些位置；不写缓存、不接触进程
-python  tools\check_gpu.py        只读：运行中的进程是否真的打上了补丁（退出码 0 = 全部在位）
+```powershell
+pythonw watch.pyw
+pythonw tray.py
+pythonw agent.py run
+python agent.py once
+python agent.py restore
+python resolve.py "C:\path\to\msedge.dll"
+python tools\check_gpu.py
 python -m unittest discover -s tests
 ```
 
-日志：`edge-gamma22.log`。应用修正的开关状态：`settings.json`。依赖：Python 3.12 和
-`requirements.txt` 里的包。
-
-## 与 broker 的关系
-
-托盘每 2 秒经管道问一次 broker 的状态，把它归并为五个级别（`broker.describe`）：
-
-| 级别 | 含义 | 对图标的影响 |
-|---|---|---|
-| `ok` | 桌面已修正 | 无 |
-| `pending` | 开着但还没修正（等待时机、冷却中） | 缺口圆环，应用还原期间也使用此图标 |
-| `off` | 用户关闭 | 灰盘 |
-| `error` | 被阻断、已退出，或状态超过 3 分钟没更新 | 三角 |
-| `down` | 连不上管道 | 三角（登录后 60 秒内、或只是偶尔一次连不上时，按等待处理） |
-
-托盘从不直接接触 DWM。桌面修正的开关是把 `on` / `off` 发给 broker，由它决定何时执行。
+`resolve.py` is an offline analysis. `check_gpu.py` checks running applications. A normal readback needs access to the target processes. Diagnostics go to `edge-gamma22.log`. Look for the browser and GPU results, suspension duration and memory searched. Do not confuse a successful readback with visual verification.

@@ -33,11 +33,12 @@ foreach ($exe in 'broker\dwmgamma-auto.exe', 'broker\dwmgamma.exe') {
 }
 
 # --- application files (no sources, tests or build tools: those stay on GitHub)
-foreach ($f in 'install.ps1', 'uninstall.ps1', 'README.md', 'README.en.md', 'docs') { Copy-Into $f $f }
+foreach ($f in 'install.ps1', 'uninstall.ps1', 'README.md', 'LICENSE', 'docs') { Copy-Into $f $f }
 foreach ($f in 'dwmgamma-auto.exe', 'dwmgamma.exe', 'config.json', 'install.ps1', 'uninstall.ps1',
                'README.md', 'docs', 'task\dwmgamma-auto.xml', 'test\assets\near_black_steps.bmp') {
     Copy-Into "broker\$f" "broker\$f"
 }
+Copy-Into 'broker\test\assets\README.md' 'broker\test\assets\README.md'
 Copy-Into 'broker\src\LICENSE.dwm_eotf_rs' 'broker\LICENSE.dwm_eotf_rs'
 foreach ($f in 'agent.py', 'broker.py', 'flyout_anchor.py', 'flyout_client.py', 'icons.py',
                'resolve.py', 'targets.py', 'tray.py', 'watch.pyw', 'targets.json',

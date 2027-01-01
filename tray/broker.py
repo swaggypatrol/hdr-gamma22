@@ -95,13 +95,13 @@ def status() -> dict | None:
     return state if reply.get("ok") and isinstance(state, dict) else None
 
 
-_HDR = {"ON": "HDR 开", "OFF": "HDR 关"}
+_HDR = {"ON": "HDR on", "OFF": "HDR off"}
 _BLOCKED = {
-    "BLOCKED_UNSUPPORTED": "Windows 更新后不再匹配（见 broker\\docs\\05 恢复手册）",
-    "BLOCKED_PENDING_REBOOT": "Windows 更新待重启，修正未生效",
-    "BLOCKED_FAILED": "连续失败，已停止（可在菜单里重新开启）",
-    "BLOCKED_CONFIG": "config.json 无效",
-    "STOPPED": "后台已退出",
+    "BLOCKED_UNSUPPORTED": "Unsupported Windows build. See broker\\docs\\recovery.md",
+    "BLOCKED_PENDING_REBOOT": "Restart Windows to finish updating. Correction is inactive",
+    "BLOCKED_FAILED": "Stopped after repeated failures. Retry from the menu",
+    "BLOCKED_CONFIG": "Invalid config.json",
+    "STOPPED": "Broker stopped",
 }
 
 
@@ -112,25 +112,25 @@ def describe(state: dict | None, now: float | None = None) -> tuple[str, str]:
     "off" switched off by the user; "error" needs attention; "down" broker unreachable.
     """
     if state is None:
-        return "down", "后台未运行"
+        return "down", "Broker not running"
     name, actual = state.get("state", "?"), state.get("actual", "?")
-    hdr = _HDR.get(state.get("hdr_state"), "HDR 未知")
+    hdr = _HDR.get(state.get("hdr_state"), "HDR unknown")
     try:
         age = (time.time() if now is None else now) - time.mktime(time.strptime(state["updated_at"], "%Y-%m-%dT%H:%M:%S"))
     except (KeyError, ValueError, TypeError, OverflowError):
         age = None
     if name != "STOPPED" and (age is None or age > STALE_AFTER_S):
-        return "error", "后台没有更新状态（可能已卡住）"
+        return "error", "Broker status is stale"
     if name == "PAUSED":
-        return "off", f"已关闭（{'已还原' if actual == 'ORIGINAL' else '等待还原'}） · {hdr}"
+        return "off", f"Off ({'Restored' if actual == 'ORIGINAL' else 'Waiting to restore'}) · {hdr}"
     if name == "BLOCKED_PENDING_REBOOT" and actual == "PATCHED":
-        return "ok", f"已修正（Windows 更新待重启） · {hdr}"
+        return "ok", f"Corrected (Windows restart pending) · {hdr}"
     if name in _BLOCKED:
         return "error", _BLOCKED[name]
     if actual == "PATCHED":
-        return "ok", f"已修正{'（远程会话）' if name == 'REMOTE' else ''} · {hdr}"
-    waiting = {"HOLD": "冷却中", "REMOTE": "远程会话中"}.get(name, "等待安全时机")
-    return "pending", f"尚未修正（{waiting}） · {hdr}"
+        return "ok", f"Corrected{' (remote session)' if name == 'REMOTE' else ''} · {hdr}"
+    waiting = {"HOLD": "Cooling down", "REMOTE": "Remote session"}.get(name, "Waiting for a safe time")
+    return "pending", f"Pending ({waiting}) · {hdr}"
 
 
 def start() -> bool:

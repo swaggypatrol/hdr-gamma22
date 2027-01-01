@@ -1,16 +1,16 @@
-# 编译产物
+# Build outputs
 *.exe
 *.pdb
 *.obj
 
-# 运行时状态（由监督程序写入）
+# Runtime state written by the broker
 logs/
 state.json
 budget.json
 paused.flag
 *.tmp
 
-# 测试运行目录与生成的测试素材
+# Test runs and generated fixtures
 test/runtime/
 test/unit-runtime/
 test/nonadmin-runtime/
@@ -18,7 +18,7 @@ test/nonadmin-runtime/
 
 __pycache__/
 
-# install.ps1 的副产物
+# Files created by install.ps1
 task/backup-*.xml
 task/shortcut-launch.lnk
 # outputs of the test scripts

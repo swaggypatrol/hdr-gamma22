@@ -98,7 +98,7 @@ def bare_tray():
     t.stopping = t.rescan = False
     t.flyout = Mock()
     t.flyout.take_choice.return_value = None
-    t.worker_error, t.dwm, t.started = "", ("ok", "已修正"), 0.0
+    t.worker_error, t.dwm, t.started = "", ("ok", "Corrected"), 0.0
     t.icons = {"on": 1, "off": 2, "error": 3, "pending": 4}
     t.icon_added, t.shown = False, None
     t.taskbar_created = 0xC000
@@ -163,8 +163,8 @@ class TrayExit(unittest.TestCase):
 
     def test_menu_captures_the_desktop_action_behind_its_visible_label(self):
         t = bare_tray()
-        for level, expected, label in (("down", "start", "启动"), ("off", "on", "开启"),
-                                       ("error", "on", "重新开启"), ("ok", "off", "关闭")):
+        for level, expected, label in (("down", "start", "Start"), ("off", "on", "Enable"),
+                                       ("error", "on", "Retry"), ("ok", "off", "Disable")):
             with self.subTest(level=level):
                 t.dwm = (level, "")
                 commands, action = t.menu_commands()
@@ -173,7 +173,7 @@ class TrayExit(unittest.TestCase):
                 by_id = {command.id: command for command in commands}
                 self.assertTrue(by_id[tray.ID_DWM].label.startswith(label))
                 self.assertEqual(by_id[tray.ID_DWM].hint, {
-                    "down": None, "off": "屏幕会闪一下", "error": "屏幕可能闪一下", "ok": "屏幕会闪一下"
+                    "down": None, "off": "The screen will blink", "error": "The screen may blink", "ok": "The screen will blink"
                 }[level])
                 self.assertEqual([c.id for c in commands if c.separator_before], [tray.ID_TOGGLE, tray.ID_LOG, tray.ID_EXIT])
                 self.assertTrue(all(c.icon for c in commands))
@@ -181,15 +181,15 @@ class TrayExit(unittest.TestCase):
                 t.apply_menu_choice(tray.ID_DWM, action)
                 self.assertEqual(t.pending_dwm, expected)
         t.desired_enabled = False
-        self.assertEqual(t.menu_commands()[0][0].label, "开启应用修正")
+        self.assertEqual(t.menu_commands()[0][0].label, "Enable app correction")
 
     def test_menu_uses_structured_heading_and_body(self):
         t = bare_tray()
         t.menu()
         _, state, word, lines, commands, action, _ = t.flyout.open.call_args.args
-        self.assertEqual((state, word), ("on", "开"))
-        self.assertEqual(lines[0], "桌面：已修正")
-        self.assertEqual(commands[0].label, "关闭应用修正")
+        self.assertEqual((state, word), ("on", "On"))
+        self.assertEqual(lines[0], "Desktop: Corrected")
+        self.assertEqual(commands[0].label, "Disable app correction")
         self.assertEqual(action, "off")
 
     def test_exit_asked_while_waiting_for_the_broker_starts_no_patch(self):
@@ -306,21 +306,21 @@ class TrayWorker(unittest.TestCase):
         self.assertEqual(shown[3][0], "on")        # after the round that ran through
 
     def test_format_tip_keeps_short_and_prioritizes_errors(self):
-        short = ["HDR Gamma 2.2：开", "桌面：已修正 · HDR 开"]
+        short = ["HDR Gamma 2.2: On", "Desktop: Corrected · HDR on"]
         self.assertEqual(tray.format_tip(short), "\n".join(short))
         long_lines = [
-            "HDR Gamma 2.2：需要处理",
-            "桌面：已修正 · HDR 开",
-            "Edge 158.0.4370.33：浏览器 1 · GPU 1 已修正",
-            "DeepSeek Harness：浏览器 1 · GPU 1 已修正",
-            "Codex 不支持: setter signature matched 0 functions",
+            "HDR Gamma 2.2: Needs attention",
+            "Desktop: Corrected · HDR on",
+            "Edge 158.0.4370.33: Browser 1 · GPU 1 Corrected",
+            "DeepSeek Harness: Browser 1 · GPU 1 Corrected",
+            "Codex unsupported: setter signature matched 0 functions",
         ]
         tip = tray.format_tip(long_lines)
         self.assertLessEqual(len(tip), 127)
-        self.assertIn("Codex 不支持", tip)
+        self.assertIn("Codex unsupported", tip)
 
     def test_format_tip_counts_utf16_without_splitting_surrogate_pairs(self):
-        tip = tray.format_tip(["状态", "\U0001f600" * 100])
+        tip = tray.format_tip(["Status", "\U0001f600" * 100])
         self.assertLessEqual(len(tip.encode("utf-16-le")) // 2, 127)
         self.assertTrue(tip.endswith("…"))
         data = tray.NOTIFYICONDATAW()
@@ -336,13 +336,13 @@ class TrayWorker(unittest.TestCase):
         }
         state, _, lines = t.summary()
         self.assertEqual(state, "error")
-        self.assertEqual([l for l in lines if "不支持" in l], ["Edge 158 不支持: setter signature matched 0 functions"])
-        self.assertFalse(any("失败" in l for l in lines))
+        self.assertEqual([l for l in lines if "unsupported" in l], ["Edge 158 unsupported: setter signature matched 0 functions"])
+        self.assertFalse(any("failed" in l for l in lines))
         # Once the unsupported app exits, the stale error disappears.
         t.agent.status.clear()
         state, _, lines = t.summary()
         self.assertEqual(state, "on")
-        self.assertFalse(any("不支持" in l for l in lines))
+        self.assertFalse(any("unsupported" in l for l in lines))
 
     def test_toggle_changes_desired_state_and_save_settings_is_atomic(self):
         t = bare_tray()
@@ -373,13 +373,13 @@ class TrayWorker(unittest.TestCase):
 class TrayIcon(unittest.TestCase):
     def test_waiting_and_restore_have_a_distinct_icon_but_faults_win(self):
         t = bare_tray()
-        t.dwm = ("pending", "等待安全时机")
-        self.assertEqual(t.summary()[:2], ("pending", "桌面等待中"))
+        t.dwm = ("pending", "Waiting for a safe time")
+        self.assertEqual(t.summary()[:2], ("pending", "Desktop pending"))
         t.dwm, t.started = ("down", ""), time.monotonic()
         self.assertEqual(t.summary()[0], "pending")
-        t.dwm = ("ok", "已修正")
+        t.dwm = ("ok", "Corrected")
         t.desired_enabled = False
-        self.assertEqual(t.summary()[:2], ("pending", "还原中"))
+        self.assertEqual(t.summary()[:2], ("pending", "Restoring"))
         t.worker_error = "interrupted"
         self.assertEqual(t.summary()[0], "error")
         t.worker_error = ""
@@ -524,8 +524,8 @@ class AgentResilience(unittest.TestCase):
             self.assertIn(101, a.done)
             state, _, lines = t.summary()
             self.assertEqual(state, "error")
-            self.assertTrue(any("101" in line and "无法确认进程角色" in line for line in lines))
-            self.assertFalse(any("没有目标应用" in line for line in lines))
+            self.assertTrue(any("101" in line and "Could not determine process role" in line for line in lines))
+            self.assertFalse(any("No supported apps" in line for line in lines))
             a.tick()
             self.assertEqual(proc.command_line.call_count, 60)
 

@@ -649,7 +649,7 @@ class Agent:
                 self.attempts[pid] = self.attempts.get(pid, 0) + 1
                 if self.attempts[pid] >= 60:
                     self.done.add(pid)
-                    self.status[pid] = (label, "?", False, "无法确认进程角色")
+                    self.status[pid] = (label, "?", False, "Could not determine process role")
                     log(f"PID {pid} ({label}): could not verify process role after 60 checks")
                 return
             if role == "other":

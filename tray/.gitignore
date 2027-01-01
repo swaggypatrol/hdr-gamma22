@@ -1,4 +1,4 @@
-# 运行时状态
+# Runtime state
 edge-gamma22.log
 edge-gamma22.old.log
 settings.json
@@ -6,7 +6,7 @@ settings.tmp
 suspended.json
 suspended.tmp
 
-# 可重新生成的缓存（cache/pdb 约 650 MB）
+# Regenerable cache (cache/pdb is about 650 MB)
 cache/
 
 __pycache__/

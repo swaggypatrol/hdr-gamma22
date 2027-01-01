@@ -435,8 +435,8 @@ static void config_invalid(int have_previous) {
     if (same_signature(&cur,&g_cfg_notified)) return;
     g_cfg_notified=cur;
     notify_now(have_previous ?
-        L"config.json 无效（原因见 logs\\dwmgamma-auto.log）。继续使用上一次有效设置；修正文件后自动重新加载。" :
-        L"config.json 无效（原因见 logs\\dwmgamma-auto.log）。修正前不会对 DWM 做任何操作；修正文件后自动重新加载。");
+        L"Invalid config.json. See logs\\dwmgamma-auto.log. Keeping the last valid settings until you fix the file." :
+        L"Invalid config.json. See logs\\dwmgamma-auto.log. Desktop changes are paused until you fix the file.");
 }
 // Caller has already quiesced early capture. Returns 1 when new settings took effect.
 static int reload_config(int argc, wchar_t **argv, const wchar_t *why) {
@@ -643,8 +643,8 @@ static void rebuild_plan(void) {
         build_plan(g_plan,(float)cfg.gamma,(float)cfg.brightness,1);
         g_candidates=0; memset(g_plan,0,sizeof(*g_plan));
         wchar_t msg[1000];
-        swprintf(msg,1000,L"dwmcore.dll %ls 不再匹配受支持的着色器（候选 %d 个）。已停止所有 DWM 操作。"
-            L"\n恢复手册：%ls\\docs\\05-Windows更新后的恢复手册.md",
+        swprintf(msg,1000,L"No supported shader match for dwmcore.dll %ls (%d candidates). Desktop correction stopped."
+            L"\nRecovery guide: %ls\\docs\\recovery.md",
             g_version,g_candidate_count,g_root);
         notify_once(0,msg);
     } else LOG(L"plan: %d functions, %d write ranges\n",g_plan->funcs,g_plan->n);
@@ -668,10 +668,10 @@ static void inspect(void) {
     // Pending update while the SAME DWM we verified is still running: the fix is still in
     // effect (nobody else writes it), so this is not a user-visible problem. Log only.
     if (g_pending && !(g_pid && g_pid==g_verified_pid))
-        notify_once(1,L"Windows 更新待重启：磁盘与运行中 dwmcore.dll 不一致，HDR gamma 修正当前未生效。不会重启 DWM，请重启电脑恢复。");
+        notify_once(1,L"Windows update pending. The loaded dwmcore.dll differs from the file on disk. Desktop correction is inactive. Restart Windows to resume.");
     // A disconnected session legitimately has no DWM; that is not a permission problem.
     if (g_actual==ACT_UNREADABLE && g_pid && !g_remote) {
-        if (++g_unreadable>=3) notify_once(4,L"无法读取本会话 DWM。请检查管理员权限与会话；日志位于项目 logs 目录。");
+        if (++g_unreadable>=3) notify_once(4,L"Cannot read DWM in this session. Check administrator privileges, the active session and the broker logs.");
     } else g_unreadable=0;
 }
 static void fail_action(void) {
@@ -683,8 +683,8 @@ static void fail_action(void) {
     if (g_failures>=3) {
         if (!g_fail_stop) LOGE(L"%d consecutive failures: all DWM operations stopped until on/off or next logon\n",g_failures);
         g_fail_stop=1; InterlockedExchange(&g_early,0);
-        notify_once(5,L"HDR gamma 修正连续 3 次失败，已停止所有 DWM 操作（不会再重启 DWM）。\n"
-            L"原因见项目 logs\\dwmgamma-auto.log；排除后运行 dwmgamma-auto.exe on，或下次登录自动重试。");
+        notify_once(5,L"Desktop correction stopped after three consecutive failures. No further DWM restarts will be attempted.\n"
+            L"See logs\\dwmgamma-auto.log. After resolving the issue, run dwmgamma-auto.exe on or sign in again.");
     } else if (g_failures>=2) {
         ULONGLONG until=wall_s()+10*60;
         if (until>g_hold_until) g_hold_until=until;   // never cut a longer HOLD short
@@ -768,7 +768,7 @@ static int kill_gate(void) {
         // Same for a window filled by earlier logons: wait for a slot, do not punish.
         if (kills_this_logon()<cfg.max_kills_per_window) return defer(L"kill_budget_prior_logon_wait");
         g_hold_until=wall_s()+(ULONGLONG)cfg.hold_min*60; budget_save();
-        notify_once(2,L"HDR gamma 修正因短时间内 DWM 重启过多暂停。请查看 state.json 的 hold_until 和日志，冷却后自动恢复。");
+        notify_once(2,L"Too many desktop restarts. Correction will resume after the cooldown. See hold_until in state.json and the broker log.");
         return defer(L"kill_budget");
     }
     if (now-g_start_tick<(ULONGLONG)cfg.startup_delay_s*1000 || !FindWindowW(L"Shell_TrayWnd",NULL))
@@ -1250,7 +1250,7 @@ static int auto_run(int argc,wchar_t **argv) {
         wchar_t logdir[MAX_PATH]; full_path(logdir,L"logs"); CreateDirectoryW(logdir,NULL);
         g_file_log=1;
         LOGE(L"not_admin: elevated token required (session %lu)\n",g_session);
-        fatal_notice(L"未以管理员运行。请通过最高权限计划任务启动 dwmgamma-auto；详细原因见 logs。");
+        fatal_notice(L"Administrator privileges required. Start the dwmgamma-auto task with highest privileges. See the broker logs for details.");
         return 1;
     }
     HANDLE mutex=CreateMutexW(NULL,FALSE,L"Global\\dwmgamma_auto");
@@ -1265,7 +1265,7 @@ static int auto_run(int argc,wchar_t **argv) {
         // A fatal permission error must not hold the singleton mutex while the
         // (blocking) warning dialog waits to be dismissed.
         CloseHandle(mutex);
-        fatal_notice(L"未以管理员运行。请通过计划任务（最高权限）启动 dwmgamma-auto；详细原因见 logs。");
+        fatal_notice(L"Administrator privileges required. Start the dwmgamma-auto task with highest privileges. See the broker logs for details.");
         return 1;
     }
     // An invalid config no longer ends the process (which left DWM unguarded with no
@@ -1437,12 +1437,12 @@ static void status_dialog(int config_ok) {
         actual=plan_status(h,module_base(pid),pl); if (h) CloseHandle(h);
     }
     free(pl);
-    wchar_t msg[7600]; swprintf(msg,7600,L"%ls实时：pid=%lu actual=%ls HDR=%ls active_color_mode=%d\n"
-        L"以下为监督程序最近写入状态（请检查 updated_at 是否新鲜）：\n%ls",
-        config_ok?L"":L"⚠ config.json 无效，实时判定按默认 gamma 2.2 / brightness 1.0。\n",
+    wchar_t msg[7600]; swprintf(msg,7600,L"%lsLive: pid=%lu actual=%ls HDR=%ls active_color_mode=%d\n"
+        L"Last broker report (check updated_at for freshness):\n%ls",
+        config_ok?L"":L"Warning: invalid config.json. Using gamma 2.2 and brightness 1.0 for this check.\n",
         pid,actual_name(actual),hdr.state==1?L"ON":hdr.state==0?L"OFF":L"UNKNOWN",hdr.mode,saved);
 #ifdef AUTO_GUI
-    MessageBoxW(NULL,msg,L"dwmgamma-auto 状态",MB_OK|MB_ICONINFORMATION);
+    MessageBoxW(NULL,msg,L"Desktop broker status",MB_OK|MB_ICONINFORMATION);
 #else
     LOG(L"%ls\n",msg);
 #endif
@@ -1486,7 +1486,7 @@ static int launch_command(void) {
     wchar_t flag[MAX_PATH]; full_path(flag,L"paused.flag");
     int resumed=DeleteFileW(flag);
     if (!resumed && GetLastError()!=ERROR_FILE_NOT_FOUND) {
-        launch_box(L"无法删除 paused.flag，未能开启。请查看项目目录权限。",1); return 1;
+        launch_box(L"Could not remove paused.flag. Check write permissions in the broker folder.",1); return 1;
     }
     HANDLE ctl=OpenEventW(EVENT_MODIFY_STATE,FALSE,L"Global\\dwmgamma_auto_ctl");
     if (ctl) {
@@ -1499,15 +1499,15 @@ static int launch_command(void) {
         // A pending apply may have to wait for the 10-minute restart window; say how long.
         wchar_t wait[160]=L"";
         int mins=wcscmp(ac,L"PATCHED") ? budget_wait_minutes() : 0;
-        if (mins>0) swprintf(wait,160,L"\n%d 分钟内已重启 DWM %d 次，约 %d 分钟后自动应用（无需再点）。",
+        if (mins>0) swprintf(wait,160,L"\nThe %d-minute limit of %d restarts has been reached. Retrying automatically in about %d minutes.",
                              cfg.kill_window_min,cfg.max_kills_per_window,mins);
         wchar_t msg[900];
-        swprintf(msg,900,L"HDR Gamma 2.2 修正已经在运行。\n\n状态：%ls · %ls · HDR %ls%ls%ls",
-            st,ac,hdr,resumed?L"\n已从「关闭」恢复为开启。":blocked?L"\n已清除失败停止，正在重试。":L"",wait);
+        swprintf(msg,900,L"HDR Gamma 2.2 is already running.\n\nStatus: %ls · %ls · HDR %ls%ls%ls",
+            st,ac,hdr,resumed?L"\nDesktop correction resumed.":blocked?L"\nFailure stop cleared. Retrying.":L"",wait);
         launch_box(msg,!ok); return ok?0:1;
     }
     if (!run_task()) {
-        launch_box(L"无法启动：计划任务 \\dwmgamma-auto 不存在或已被禁用。\n请在管理员 PowerShell 中运行项目里的 install.ps1。",1);
+        launch_box(L"The \\dwmgamma-auto task is missing or disabled.\nRun install.ps1 from an administrator PowerShell window.",1);
         return 1;
     }
     for (int i=0;i<150;i++) {        // up to 15 s for the controller to come up
@@ -1515,7 +1515,7 @@ static int launch_command(void) {
         HANDLE e=OpenEventW(SYNCHRONIZE,FALSE,L"Global\\dwmgamma_auto_ctl");
         if (e) { CloseHandle(e); return 0; }  // started: silent, no news is good news
     }
-    launch_box(L"计划任务已触发，但监督程序没有启动。原因见项目 logs\\dwmgamma-auto.log。",1);
+    launch_box(L"The task started but the broker did not respond. See logs\\dwmgamma-auto.log.",1);
     return 1;
 }
 static int auto_entry(int argc,wchar_t **argv) {

@@ -52,7 +52,7 @@ internal sealed class FlyoutWindow : Window
         // Actual menus always use the current icon position, monitor, status and command list from the tray.
         int[] bounds = [0, 0, 800, 600];
         var sample = new MenuRequest([380, 600, 420, 640], bounds, bounds, 96, 600, "bottom",
-            "on", "开", ["桌面"], [new MenuCommand(1, "应用", "\uECAA")]);
+            "on", "On", ["Desktop"], [new MenuCommand(1, "Apps", "\uECAA")]);
         var window = new FlyoutWindow(sample);
         new WindowInteropHelper(window).EnsureHandle();
         window.Close();
@@ -69,7 +69,7 @@ internal sealed class FlyoutWindow : Window
         Topmost = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
         UseLayoutRounding = true;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 14;
         SetResourceReference(ForegroundProperty, "ContextMenuForeground");
 
@@ -105,7 +105,7 @@ internal sealed class FlyoutWindow : Window
 
         const double gap = 14;
         double maxHeight = Math.Max(1, bottom - top - 2 * gap);
-        double width = Math.Min(320, Math.Max(1, right - left - 2 * gap));
+        double width = Math.Min(344, Math.Max(1, right - left - 2 * gap));
         panel = BuildPanel(request, maxHeight);
         RenderOptions.SetBitmapScalingMode(panel, BitmapScalingMode.HighQuality);
         animationCache = new BitmapCache(scale) { SnapsToDevicePixels = false };
@@ -248,7 +248,7 @@ internal sealed class FlyoutWindow : Window
             var item = new MenuItem { Header = labels, Icon = symbol, Tag = command.Id };
             // Preserve the actual menu-item template, hover, focus visuals and UIA Invoke provider.
             item.SetResourceReference(TemplateProperty, MenuItem.SubmenuItemTemplateKey);
-            AutomationProperties.SetName(item, hint ? $"{command.Label}（{command.Hint}）" : command.Label);
+            AutomationProperties.SetName(item, hint ? $"{command.Label} ({command.Hint})" : command.Label);
             item.Click += (_, _) => Dismiss(command.Id);
             // This Menu lives in our animated window. WPF only handles right-click
             // selection itself when the MenuItem's parent is an actual ContextMenu.
